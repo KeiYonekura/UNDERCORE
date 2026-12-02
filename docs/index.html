@@ -115,7 +115,7 @@ kbd{background:#16241d;border:1px solid #4a8564;border-bottom-width:2px;border-r
       <div id=introHint class=intro-hint>ボタンを押すか Enter / Space キーで開始します</div>
     </div>
   </div>
-</div><canvas id=c></canvas><input id=saveFileIn type=file accept=".json,application/json" style="display:none"><div id=chatBox><span style="color:#5ce1ff;font-weight:bold;font-size:13px">💬 COMMENT</span><input id=chatIn maxlength=40 autocomplete=off placeholder="コメント入力 (Enter送信 / Esc取消)"></div><script>
+</div><canvas id=c></canvas><div id=chatBox><span style="color:#5ce1ff;font-weight:bold;font-size:13px">💬 COMMENT</span><input id=chatIn maxlength=40 autocomplete=off placeholder="コメント入力 (Enter送信 / Esc取消)"></div><script>
 //CFG
 const M=Math,flr=M.floor,cil=M.ceil,rnd=M.random,abs=M.abs,hyp=M.hypot,sin=M.sin,cos=M.cos,min=M.min,max=M.max,PI=M.PI,chr=String.fromCharCode,nowMs=()=>performance.now();
 const GY=6,W=96,BAND=20,VW=32,VH=18,CW=24,CH=32,GH=VH*CH,HH=226,MSPD=7,ACC=70,GRV=24,JMP=10.5,DGH=2,DGP=1;
@@ -265,11 +265,36 @@ const totLet=()=>Object.values(inv).reduce((a,b)=>a+b,0),syncM=()=>{mwx=mx+cOx;m
 
 //MP
 const MP_CHARS='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const MP_PEER_OPT={host:'0.peerjs.com',port:443,path:'/',secure:true,debug:0,pingInterval:5000,config:{iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:stun2.l.google.com:19302'},{urls:'stun:global.stun.twilio.com:3478'}]}};
-const MP={role:'none',code:'',status:'',err:0,busy:0,mode:'menu',inCode:'',connected:0,transport:'',peer:null,conn:null,bc:null,bcId:rnd().toString(36).slice(2,8),syncT:0,lastRx:0,saved:null,drpSeq:1,pBtns:[],reqH:0,joinTm:null,chSeq:1,rxBuf:{},initSent:0};
+const MP_ICE=[
+  {urls:'stun:stun.l.google.com:19302'},
+  {urls:'stun:stun1.l.google.com:19302'},
+  {urls:'stun:stun2.l.google.com:19302'},
+  {urls:'stun:stun3.l.google.com:19302'},
+  {urls:'stun:stun4.l.google.com:19302'},
+  {urls:'stun:stun.cloudflare.com:3478'},
+  {urls:'stun:global.stun.twilio.com:3478'}
+];
+const MP_PEER_OPT={debug:0,pingInterval:5000,config:{iceServers:MP_ICE,iceCandidatePoolSize:10}};
+const MP_PEER_OPT_ALT={host:'0.peerjs.com',port:443,path:'/',secure:true,debug:0,pingInterval:5000,config:{iceServers:MP_ICE,iceCandidatePoolSize:10}};
+const MP={role:'none',code:'',status:'',err:0,busy:0,mode:'menu',inCode:'',connected:0,transport:'',peer:null,conn:null,bc:null,bcId:rnd().toString(36).slice(2,8),syncT:0,lastRx:0,saved:null,drpSeq:1,pBtns:[],reqH:0,joinTm:null,joinReqIv:null,chSeq:1,rxBuf:{},txQ:[],txBusy:0,initSent:0};
 let R=null;
 const isHost=()=>MP.role==='host',isGuest=()=>MP.role==='guest',mpActive=()=>MP.role!=='none',hasRem=()=>!!(MP.connected&&R);
 const mkCode=()=>{let s='';for(let i=0;i<6;i++)s+=MP_CHARS[flr(rnd()*MP_CHARS.length)];return s;};
+function ensurePeerLib(cb){
+  if(typeof Peer!=='undefined')return cb(1);
+  let tries=0;
+  const loadSrc=src=>{const s=document.createElement('script');s.src=src;document.head.appendChild(s);};
+  if(!document.querySelector('script[data-peer-fb]')){
+    const s=document.createElement('script');s.dataset.peerFb='1';
+    s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
+    s.onerror=()=>loadSrc('https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js');
+    document.head.appendChild(s);
+  }
+  const iv=setInterval(()=>{
+    if(typeof Peer!=='undefined'){clearInterval(iv);cb(1);}
+    else if(++tries>40){clearInterval(iv);cb(0);}
+  },150);
+}
 function rleEnc(arr){let r='',i=0,n=arr.length;while(i<n){const v=arr[i];let j=i+1;while(j<n&&arr[j]===v)j++;const c=j-i;r+=(c>3?`${c}:${v}`:String(v).repeat(c))+',';i=j;}return r;}
 function rleDec(s,asNum=1){const o=[];for(const p of s.split(',')){if(!p)continue;const ci=p.indexOf(':');if(ci>0){const c=+p.slice(0,ci),v=p.slice(ci+1),val=asNum?+v:v;for(let k=0;k<c;k++)o.push(val);}else{for(const ch of p)o.push(asNum?+ch:ch);}}return o;}
 function rleEncStr(arr){const o=[];let i=0,n=arr.length;while(i<n){const v=arr[i];let j=i+1;while(j<n&&arr[j]===v)j++;o.push(j-i>1?[j-i,v]:v);i=j;}return o;}
@@ -339,21 +364,44 @@ function applyRemState(ps){
   if(hyp(ps.x-R.vx0,ps.y-R.vy0)>8){R.vx0=ps.x;R.vy0=ps.y;}
   Object.assign(R,{x:ps.x,y:ps.y,vx:ps.vx,vy:ps.vy,hp:ps.hp,sp:ps.sp||0,maxSp:ps.maxSp||0,god:ps.god,inv:ps.inv,stn:ps.stn,brn:ps.brn,mwx:ps.mwx,mwy:ps.mwy,tl:ps.tl,swg:ps.swg,muz:ps.muz,digC:ps.digC,digP:ps.digP,ltR:ps.ltR||DR,aeX:ps.aeX||0,aeY:ps.aeY||0,sVis:ps.sVis||0,skyH:ps.skyH||0,surf:ps.surf||0,rAmbId:ps.rAmbId||0,rAmbC:ps.rAmbC||0,role:ps.role});
 }
+function mpFlushTx(){
+  if(MP.txBusy)return;
+  const c=MP.conn;
+  if(!c||!c.open){MP.txQ.length=0;return;}
+  MP.txBusy=1;
+  const pump=()=>{
+    if(!MP.conn||MP.conn!==c||!c.open){MP.txQ.length=0;MP.txBusy=0;return;}
+    const dc=c.dataChannel;
+    if(dc&&dc.bufferedAmount>65536){setTimeout(pump,25);return;}
+    let sent=0;
+    while(MP.txQ.length&&sent<4){
+      const pkt=MP.txQ.shift();
+      try{c.send(pkt);}catch{MP.txQ.length=0;MP.txBusy=0;return;}
+      sent++;
+    }
+    if(MP.txQ.length)setTimeout(pump,12);
+    else MP.txBusy=0;
+  };
+  pump();
+}
 function mpSendRaw(m){
   if(MP.transport==='bc'&&MP.bc){try{MP.bc.postMessage({from:MP.bcId,d:m});}catch{}}
   else if(MP.transport==='peer'&&MP.conn&&MP.conn.open){
     try{
       const s=JSON.stringify(m);
-      if(s.length<=12000){MP.conn.send(m);}
-      else{
-        const id=MP.chSeq++,cs=12000,n=cil(s.length/cs);
-        for(let i=0;i<n;i++)MP.conn.send({t:'_ch',id,i,n,d:s.slice(i*cs,(i+1)*cs)});
+      if(s.length<=3500){
+        if(MP.txQ.length)MP.txQ.push(m),mpFlushTx();
+        else MP.conn.send(m);
+      }else{
+        const id=MP.chSeq++,cs=3500,n=cil(s.length/cs);
+        for(let i=0;i<n;i++)MP.txQ.push({t:'_ch',id,i,n,d:s.slice(i*cs,(i+1)*cs)});
+        mpFlushTx();
       }
     }catch{}
   }
 }
 function mpSend(m){
-  if(!MP.connected&&!['bc_join','bc_welcome','join_req','world_init','room_close','leave','_ch'].includes(m.t))return;
+  if(!MP.connected&&!['bc_join','bc_welcome','join_req','world_init','room_close','leave','_ch','ping'].includes(m.t))return;
   mpSendRaw(m);
 }
 function mpUnpackChunk(d){
@@ -375,8 +423,9 @@ function mpSyncObjs(){if(!isHost()||!MP.connected)return;mpSend({t:'obj_all',obj
 function mpReqDepth(y){const ty=cil(y/BAND)*BAND;if(ty<=MP.reqH)return;MP.reqH=ty;mpSend({t:'need_depth',y:ty});}
 function mpCleanup(delayClose=0){
   if(MP.joinTm){clearTimeout(MP.joinTm);MP.joinTm=null;}
+  if(MP.joinReqIv){clearInterval(MP.joinReqIv);MP.joinReqIv=null;}
   const oc=MP.conn,op=MP.peer,ob=MP.bc;
-  MP.conn=null;MP.peer=null;MP.bc=null;
+  MP.conn=null;MP.peer=null;MP.bc=null;MP.txQ.length=0;MP.txBusy=0;
   const fin=()=>{
     if(oc){try{oc.close();}catch{}}
     if(op){try{op.destroy();}catch{}}
@@ -385,10 +434,10 @@ function mpCleanup(delayClose=0){
   if(delayClose)setTimeout(fin,80);else fin();
   MP.connected=0;MP.transport='';MP.busy=0;MP.reqH=0;MP.rxBuf={};MP.initSent=0;R=null;
 }
-function mpHost(retry=0){
+function mpHost(retry=0,useAlt=0){
   mpCleanup();
-  const code=mkCode();
-  MP.role='host';MP.code=code;MP.mode='menu';MP.err=0;MP.status='ルーム作成中...';
+  const code=MP.code&&retry>0?MP.code:mkCode();
+  MP.role='host';MP.code=code;MP.mode='menu';MP.err=0;MP.status='通信ライブラリ準備中...';
   const pid='asciidig-v2-'+code;
   if(typeof BroadcastChannel!=='undefined'&&location.protocol!=='file:'){
     try{
@@ -403,82 +452,110 @@ function mpHost(retry=0){
       };
     }catch{}
   }
-  if(typeof Peer!=='undefined'){
+  ensurePeerLib(ok=>{
+    if(MP.role!=='host')return;
+    if(!ok){
+      MP.status=MP.bc?'ゲストの参加を待機中...（同一ブラウザ通信のみ）':'オフラインのため外部接続できません';
+      return;
+    }
+    MP.status='シグナリングサーバーに接続中...';
     try{
-      const peer=new Peer(pid,MP_PEER_OPT);MP.peer=peer;
-      peer.on('open',()=>{if(MP.role==='host'&&!MP.connected)MP.status='ゲストの参加を待機中...';});
+      const peer=new Peer(pid,useAlt?MP_PEER_OPT_ALT:MP_PEER_OPT);MP.peer=peer;
+      peer.on('open',()=>{if(MP.role==='host'&&!MP.connected)MP.status='ゲストの参加を待機中...（オンライン対応）';});
       peer.on('disconnected',()=>{if(MP.role==='host'&&MP.peer===peer&&!peer.destroyed){try{peer.reconnect();}catch{}}});
       peer.on('connection',conn=>{
         if(MP.connected&&MP.conn!==conn){conn.on('open',()=>{try{conn.send({t:'room_full'});}catch{}setTimeout(()=>conn.close(),200);});return;}
-        MP.conn=conn;MP.transport='peer';MP.initSent=0;MP.rxBuf={};
-        const sendInit=()=>{
-          if(MP.conn!==conn||MP.initSent)return;
+        MP.conn=conn;MP.transport='peer';MP.initSent=0;MP.rxBuf={};MP.txQ.length=0;MP.txBusy=0;
+        MP.status='ゲストとP2P経路を確立中...';
+        const sendInit=(force=0)=>{
+          if(MP.conn!==conn||!conn.open)return;
+          if(MP.initSent&&!force)return;
           MP.initSent=1;MP.connected=1;MP.lastRx=nowMs();MP.status='ゲストが参加しました！（2人でプレイ中）';
-          mpSendWorldInit();sfx('craft');say('ゲストがルームに参加しました！');
+          mpSendWorldInit();if(!force){sfx('craft');say('ゲストがルームに参加しました！');}
         };
-        const onOpen=()=>{setTimeout(()=>{if(MP.conn===conn&&!MP.initSent)sendInit();},450);};
+        const onOpen=()=>{MP.lastRx=nowMs();setTimeout(()=>{if(MP.conn===conn&&!MP.initSent)sendInit(0);},350);};
         if(conn.open)onOpen();
         conn.on('open',onOpen);
         conn.on('data',d=>{
           d=mpUnpackChunk(d);if(!d)return;
-          if(d.t==='join_req'){if(MP.conn===conn)sendInit();return;}
+          if(d.t==='join_req'){if(MP.conn===conn)sendInit(MP.initSent?1:0);return;}
           mpHandleMsg(d);
         });
-        const onDrop=()=>{if(MP.role==='host'&&MP.conn===conn){MP.connected=0;MP.conn=null;MP.transport='';MP.initSent=0;MP.rxBuf={};R=null;MP.status='ゲストが退出しました（再待機中...）';say('ゲストが退出しました');sfx('ui');}};
+        const onDrop=()=>{if(MP.role==='host'&&MP.conn===conn){MP.connected=0;MP.conn=null;MP.transport='';MP.initSent=0;MP.rxBuf={};MP.txQ.length=0;MP.txBusy=0;R=null;MP.status='ゲストが退出しました（再待機中...）';say('ゲストが退出しました');sfx('ui');}};
         conn.on('close',onDrop);
         conn.on('error',onDrop);
       });
       peer.on('error',e=>{
         if(MP.role!=='host')return;
-        if(e.type==='unavailable-id'&&retry<2){mpHost(retry+1);return;}
+        if(e.type==='unavailable-id'&&retry<3){MP.code='';mpHost(retry+1,useAlt);return;}
+        if((e.type==='network'||e.type==='server-error'||e.type==='socket-error'||e.type==='socket-closed')&&!useAlt&&retry<1){mpHost(retry+1,1);return;}
         if(e.type==='network'||e.type==='server-error'){if(MP.peer===peer&&!peer.destroyed){setTimeout(()=>{try{if(MP.role==='host'&&MP.peer===peer&&peer.disconnected)peer.reconnect();}catch{}},2000);}return;}
         if(MP.bc)MP.status='待機中（同一ブラウザ内通信のみ利用可能）';
         else{MP.err=1;MP.status='通信サーバー接続エラー: '+e.type;}
       });
     }catch{MP.status=MP.bc?'待機中（同一ブラウザ内通信）':'PeerJSの初期化に失敗しました';}
-  }else{
-    MP.status=MP.bc?'ゲストの参加を待機中...（同一ブラウザ通信）':'オフラインのため外部接続できません';
-  }
+  });
   sfx('open');say(`ルームを作成しました！パスワード: ${code}`);
 }
-function mpJoin(raw){
+function mpJoin(raw,useAlt=0){
   const code=(raw||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
   if(code.length<4){MP.err=1;MP.status='パスワードを入力してください';return sfx('error');}
   mpCleanup();
   MP.busy=1;MP.err=0;MP.code=code;MP.status=`ルーム ${code} に接続中...`;
   let settled=0;
   const fail=msg=>{if(settled)return;settled=1;mpCleanup();MP.role='none';MP.err=1;MP.status=msg;sfx('error');};
-  MP.joinTm=setTimeout(()=>fail('ルームが見つかりません（パスワード・通信環境を確認）'),15000);
+  MP.joinTm=setTimeout(()=>fail('ルームが見つかりません（パスワード・通信環境を確認）'),20000);
   const startPeer=()=>{
     if(settled)return;
-    if(typeof Peer==='undefined'){fail('通信ライブラリが読み込めませんでした（ネット接続を確認）');return;}
-    try{
-      const peer=new Peer(MP_PEER_OPT);MP.peer=peer;
-      peer.on('open',()=>{
-        if(settled)return;
-        MP.status=`ルーム ${code} へP2P接続中...`;
-        const conn=peer.connect('asciidig-v2-'+code,{reliable:true,serialization:'json'});MP.conn=conn;
-        const onOpen=()=>{
+    MP.status='通信ライブラリ準備中...';
+    ensurePeerLib(ok=>{
+      if(settled)return;
+      if(!ok){fail('通信ライブラリが読み込めませんでした（ネット接続を確認）');return;}
+      MP.status='シグナリングサーバーに接続中...';
+      try{
+        const peer=new Peer(useAlt?MP_PEER_OPT_ALT:MP_PEER_OPT);MP.peer=peer;
+        peer.on('open',()=>{
           if(settled)return;
-          MP.transport='peer';MP.lastRx=nowMs();MP.status='ワールドデータ受信中...';
-          try{conn.send({t:'join_req'});}catch{}
-        };
-        if(conn.open)onOpen();
-        conn.on('open',onOpen);
-        conn.on('data',d=>{
-          d=mpUnpackChunk(d);if(!d)return;
-          if(d.t==='room_full'){fail('このルームはすでに満員です（2人プレイ中）');return;}
-          if(d.t==='world_init'&&!settled){settled=1;if(MP.joinTm){clearTimeout(MP.joinTm);MP.joinTm=null;}if(MP.bc){try{MP.bc.close();}catch{}MP.bc=null;}MP.transport='peer';}
-          mpHandleMsg(d);
+          MP.status=`ルーム ${code} へP2P接続中...`;
+          const conn=peer.connect('asciidig-v2-'+code,{reliable:true});MP.conn=conn;
+          const reqWorld=()=>{
+            if(settled||MP.conn!==conn||!conn.open)return;
+            try{conn.send({t:'join_req'});}catch{}
+          };
+          const onOpen=()=>{
+            if(settled)return;
+            MP.transport='peer';MP.lastRx=nowMs();MP.status='ワールドデータ受信中...';
+            reqWorld();
+            if(!MP.joinReqIv)MP.joinReqIv=setInterval(reqWorld,650);
+          };
+          if(conn.open)onOpen();
+          conn.on('open',onOpen);
+          conn.on('data',d=>{
+            d=mpUnpackChunk(d);if(!d)return;
+            if(d.t==='room_full'){fail('このルームはすでに満員です（2人プレイ中）');return;}
+            if(d.t==='world_init'&&!settled){
+              settled=1;
+              if(MP.joinTm){clearTimeout(MP.joinTm);MP.joinTm=null;}
+              if(MP.joinReqIv){clearInterval(MP.joinReqIv);MP.joinReqIv=null;}
+              if(MP.bc){try{MP.bc.close();}catch{}MP.bc=null;}
+              MP.transport='peer';
+            }
+            mpHandleMsg(d);
+          });
+          conn.on('close',()=>{if(MP.role==='guest')mpLeave(1,'ホストとの接続が切れました。自分のワールドに戻ります');else if(!settled)fail('接続が切断されました');});
+          conn.on('error',()=>fail('接続に失敗しました'));
         });
-        conn.on('close',()=>{if(MP.role==='guest')mpLeave(1,'ホストとの接続が切れました。自分のワールドに戻ります');else if(!settled)fail('接続が切断されました');});
-        conn.on('error',()=>fail('接続に失敗しました'));
-      });
-      peer.on('error',e=>{
-        if(settled)return;
-        fail(e.type==='peer-unavailable'?'ルームが見つかりません（パスワードを確認してください）':'接続エラー: '+e.type);
-      });
-    }catch{fail('接続の初期化に失敗しました');}
+        peer.on('error',e=>{
+          if(settled)return;
+          if((e.type==='network'||e.type==='server-error'||e.type==='socket-error')&&!useAlt){
+            if(MP.joinTm){clearTimeout(MP.joinTm);MP.joinTm=null;}
+            try{peer.destroy();}catch{}MP.peer=null;
+            mpJoin(code,1);return;
+          }
+          fail(e.type==='peer-unavailable'?'ルームが見つかりません（パスワードを確認してください）':'接続エラー: '+e.type);
+        });
+      }catch{fail('接続の初期化に失敗しました');}
+    });
   };
   if(typeof BroadcastChannel!=='undefined'&&location.protocol!=='file:'){
     try{
@@ -491,7 +568,7 @@ function mpJoin(raw){
         mpHandleMsg(m.d);
       };
       bc.postMessage({from:MP.bcId,d:{t:'bc_join'}});
-      setTimeout(()=>{if(!settled&&MP.transport!=='bc')startPeer();},320);
+      setTimeout(()=>{if(!settled&&MP.transport!=='bc')startPeer();},280);
       return;
     }catch{}
   }
@@ -516,6 +593,7 @@ function hurtRem(d,fx,frc=0,ex={}){
 function mpHandleMsg(m){
   if(!m||!m.t)return;
   MP.lastRx=nowMs();
+  if(m.t==='ping')return;
   if(m.t==='chat'){if(R&&typeof m.text==='string'){const tx=m.text.trim().slice(0,40);if(tx)R.chat={text:tx,tm:5.5,mx:5.5};}return;}
   if(m.t==='room_close'){if(isGuest())mpLeave(0,'ホストがルームを終了しました。自分のワールドに戻ります');return;}
   if(m.t==='leave'){if(isHost()){MP.connected=0;if(MP.conn){try{MP.conn.close();}catch{}MP.conn=null;}MP.transport='';R=null;MP.status='ゲストが退出しました（再待機中...）';say('ゲストが退出しました');sfx('ui');}return;}
@@ -669,9 +747,9 @@ function mpTick(dt){
     if(R.chat){R.chat.tm-=dt;if(R.chat.tm<=0)R.chat=null;}
   }
   if(!MP.connected)return;
-  if(nowMs()-MP.lastRx>12000){
+  if(nowMs()-MP.lastRx>25000){
     if(isGuest())mpLeave(0,'ホストからの応答が途絶えました。自分のワールドに戻ります');
-    else if(isHost()){MP.connected=0;if(MP.conn){try{MP.conn.close();}catch{}MP.conn=null;}MP.transport='';MP.initSent=0;MP.rxBuf={};R=null;MP.status='ゲストとの通信が途絶えました（再待機中...）';say('ゲストが切断されました');}
+    else if(isHost()){MP.connected=0;if(MP.conn){try{MP.conn.close();}catch{}MP.conn=null;}MP.transport='';MP.initSent=0;MP.rxBuf={};MP.txQ.length=0;MP.txBusy=0;R=null;MP.status='ゲストとの通信が途絶えました（再待機中...）';say('ゲストが切断されました');}
     return;
   }
   if((MP.syncT-=dt)>0)return;
@@ -682,7 +760,7 @@ function mpTick(dt){
 
 //SAVE
 const SAVE_KEY='undercore_save_v1';
-let saveMeta=null,autoSaveT=60,saveToast=0;
+let saveMeta=null,autoSaveT=30,saveToast=0;
 function serTl(t){if(!t)return null;const c={...t};if(c.mDat)c.mDat=rleEnc(Array.from(c.mDat));return c;}
 function desTl(t){if(!t)return null;const c={...t};if(typeof c.mDat==='string')c.mDat=new Uint8Array(rleDec(c.mDat,1));else if(Array.isArray(c.mDat))c.mDat=new Uint8Array(c.mDat);return c;}
 function serObj(o){return{...o,it:(o.it||[]).map(i=>i.k==='tl'?{k:'tl',tl:serTl(i.tl)}:{...i})};}
@@ -748,11 +826,11 @@ function saveGame(silent=0){
   if(isGuest()){if(!silent){say('ゲスト参加中はセーブできません（終了後に実行してください）');sfx('error');}return 0;}
   try{
     localStorage.setItem(SAVE_KEY,JSON.stringify(buildSaveData()));
-    refreshSaveMeta();saveToast=2.2;
-    if(!silent){sfx('craft');say('セーブしました！');}
+    refreshSaveMeta();saveToast=2.2;autoSaveT=30;
+    if(!silent){sfx('craft');say('ローカルストレージにセーブしました！');}
     return 1;
   }catch{
-    if(!silent){say('セーブに失敗しました（ブラウザ容量上限または制限）');sfx('error');}
+    if(!silent){say('ローカルストレージへのセーブに失敗しました');sfx('error');}
     return 0;
   }
 }
@@ -760,39 +838,29 @@ function loadGame(fromStart=0){
   if(mpActive()){say('二人プレイ終了後にロードしてください');return sfx('error');}
   try{
     const raw=localStorage.getItem(SAVE_KEY);
-    if(!raw){say('セーブデータがありません');return sfx('error');}
+    if(!raw){say('ローカルストレージにセーブデータがありません');return sfx('error');}
     if(!applySaveData(JSON.parse(raw))){say('セーブデータが壊れています');return sfx('error');}
     if(fromStart){startGame();}else{paused=0;ui='none';sfx('craft');}
     say(`セーブデータをロードしました (Day${gDay()} ${fmtTime()})`);
     return 1;
   }catch{say('ロードに失敗しました');sfx('error');return 0;}
 }
-function exportSaveFile(){
-  if(isGuest()){say('ゲスト参加中は書き出しできません');return sfx('error');}
-  const blob=new Blob([JSON.stringify(buildSaveData())],{type:'application/json'});
-  const url=URL.createObjectURL(blob),a=document.createElement('a');
-  a.href=url;a.download=`undercore-save-Day${gDay()}.json`;a.click();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
-  sfx('buy');say('セーブファイルを書き出しました');
-}
-function importSaveFile(file){
-  if(!file)return;
-  if(mpActive()){say('二人プレイ終了後に読み込んでください');return sfx('error');}
-  file.text().then(tx=>{
-    const d=JSON.parse(tx);
-    if(!applySaveData(d)){say('対応していないセーブファイルです');return sfx('error');}
-    try{localStorage.setItem(SAVE_KEY,tx);}catch{}
+function deleteSaveData(){
+  try{
+    localStorage.removeItem(SAVE_KEY);
     refreshSaveMeta();
-    if(!started)startGame();else{paused=0;ui='none';sfx('craft');}
-    say(`セーブファイルを読み込みました (Day${gDay()} ${fmtTime()})`);
-  }).catch(()=>{say('ファイルの読み込みに失敗しました');sfx('error');});
+    sfx('clank');
+    say('ローカルストレージのセーブデータを削除しました');
+  }catch{
+    sfx('error');
+    say('セーブデータの削除に失敗しました');
+  }
 }
 function saveTick(dt){
   if(saveToast>0)saveToast=max(0,saveToast-dt);
   if(!started||paused||isGuest()||P.hp<=0)return;
-  if((autoSaveT-=dt)<=0){autoSaveT=60;saveGame(1);}
+  if((autoSaveT-=dt)<=0){autoSaveT=30;saveGame(1);}
 }
-
 //SFX
 const AC=window.AudioContext||window.webkitAudioContext||null;
 let actx=null,mst=null,nBuf=null,muted=0,stpT=0;
@@ -865,8 +933,7 @@ function clkPause(){
   else if(b.act==='res'){setResMode(b.val);}
   else if(b.act==='save'){saveGame(0);}
   else if(b.act==='load'){loadGame(0);}
-  else if(b.act==='exp_save'){exportSaveFile();}
-  else if(b.act==='imp_save'){document.getElementById('saveFileIn')?.click();}
+  else if(b.act==='del_save'){deleteSaveData();}
   else if(b.act==='resume'){tglPause();}
 }
 function movTool(d){if(held<0||!tls[held])return say('並べ替えたいツールを持ってから [ ] を押す');const j=held+d;if(j<0||j>=tls.length){say('これ以上そちらには移動できません');return sfx('error');}[tls[held],tls[j]]=[tls[j],tls[held]];held=lHeld=j;sfx('equip');}
@@ -1021,7 +1088,6 @@ function startGame(){
 }
 document.getElementById('startBtn')?.addEventListener('click',startGame);
 document.getElementById('contBtn')?.addEventListener('click',()=>loadGame(1));
-document.getElementById('saveFileIn')?.addEventListener('change',e=>{importSaveFile(e.target.files?.[0]);e.target.value='';});
 document.getElementById('introCloseBtn')?.addEventListener('click',closeHelp);
 refreshSaveMeta();
 addEventListener('keydown',e=>{
@@ -1078,6 +1144,8 @@ addEventListener('resize',()=>applyRes());
 document.addEventListener('fullscreenchange',()=>setTimeout(()=>applyRes(),60));
 document.addEventListener('webkitfullscreenchange',()=>setTimeout(()=>applyRes(),60));
 addEventListener('beforeunload',()=>{if(started&&!isGuest()&&P.hp>0)saveGame(1);if(isHost())mpSend({t:'room_close'});else if(isGuest())mpSend({t:'leave'});});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'&&started&&!isGuest()&&P.hp>0)saveGame(1);});
+addEventListener('pagehide',()=>{if(started&&!isGuest()&&P.hp>0)saveGame(1);});
 addEventListener('paste',e=>{if(ui==='pause'&&MP.mode==='join'){const s=(e.clipboardData?.getData('text')||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,8);if(s){e.preventDefault();MP.inCode=s;sfx('key');}}});
 
 //EDIT
@@ -1101,11 +1169,11 @@ function selFac(tp){
 function okEdit(){
   if(!edit)return;const tx=edit.tx==='shield'?'sheild':edit.tx,rr=edit.ks.map(isU);let md=null;
   if(edit.fac){const w=FW[edit.fac.tp];if(tx!==w){sfx('error');return say(`${FN[edit.fac.tp]}ボックスでは "${w}" と打ってください`);}md=mkTool(w,rr);}
-  else if(tx==='backpack'){if(tls.length>=MSL)return say('これ以上ツール枠を増やせません');for(let i=0;i<BPB&&tls.length<MSL;i++)tls.push(null);boxes--;edit=null;ui='none';sfx('craft');return say(`backpack を取得! ツール枠が ${tls.length} になりました`);}
+  else if(tx==='backpack'){if(tls.length>=MSL)return say('これ以上ツール枠を増やせません');for(let i=0;i<BPB&&tls.length<MSL;i++)tls.push(null);boxes--;edit=null;ui='none';sfx('craft');if(!isGuest())saveGame(1);return say(`backpack を取得! ツール枠が ${tls.length} になりました`);}
   else if(REC.includes(tx))md=mkTool(tx,rr);
   else{sfx('error');return say('作成する名前を入力するか、下のレシピをクリックしてください');}
   const sl=tls.findIndex(t=>!t);if(sl<0){say('空きのツール枠がありません(backpack で増やせます)');return sfx('error');}
-  tls[sl]=md;boxes--;held=lHeld=sl;edit=null;ui='none';sfx('craft');
+  tls[sl]=md;boxes--;held=lHeld=sl;edit=null;ui='none';sfx('craft');if(!isGuest())saveGame(1);
   say(`${tx} を作成しました!${md.q>0?`(アンコモン率 ${M.round(md.q*100)}% で性能・耐久アップ)`:''}`);
 }
 function editKey(e){
@@ -1124,7 +1192,7 @@ function clkEdit(){const b=eBtnR.find(r=>hitR(mx,my,r));if(!b)return;if(b.act===
 const pCell=()=>[flr(P.x+P.w/2),flr(P.y+P.h/2)],inSt=()=>{const[x,y]=pCell();return x>=SX0&&x<SX0+SW&&y>=SY0&&y<GY;},avLet=()=>Object.keys(inv).filter(k=>inv[k]>0);
 function openSell(){if(!inSt()){say('ストアの中で F を押してください');return sfx('error');}const av=avLet();if(!av.length)return say('売れる文字がありません');sLet=av[0];sAmt=1;ui='sell';sfx('open');clrKeys();}
 function shLet(d){const av=avLet();if(!av.length)return;sLet=av[(max(0,av.indexOf(sLet))+d+av.length)%av.length];sAmt=clp(sAmt,1,inv[sLet]);}
-function doSell(a){const n=min(a,inv[sLet]);if(n<=0)return;inv[sLet]-=n;const g=n*prcOf(sLet);coins+=g;sfx('coin');say(`「${sLet.toLowerCase()}」${isU(sLet)?'(緑)':''} を ${n} 文字売却: +${g}◎`);if(!avLet().length){ui='none';return;}if(inv[sLet]<=0)shLet(-1);sAmt=clp(sAmt,1,inv[sLet]);}
+function doSell(a){const n=min(a,inv[sLet]);if(n<=0)return;inv[sLet]-=n;const g=n*prcOf(sLet);coins+=g;sfx('coin');if(!isGuest())saveGame(1);say(`「${sLet.toLowerCase()}」${isU(sLet)?'(緑)':''} を ${n} 文字売却: +${g}◎`);if(!avLet().length){ui='none';return;}if(inv[sLet]<=0)shLet(-1);sAmt=clp(sAmt,1,inv[sLet]);}
 function sellKey(e){
   const c=e.code;if(!['Escape','KeyF','ArrowLeft','KeyA','ArrowRight','KeyD','ArrowUp','KeyW','ArrowDown','KeyS','KeyM','KeyX','Enter','Space'].includes(c))return;
   e.preventDefault();if(!['Enter','Space','KeyX'].includes(c))sfx('ui');
@@ -1138,7 +1206,7 @@ function clkSell(){
   if(b.act==='dec'){sAmt=max(1,sAmt-1);sfx('ui');}else if(b.act==='inc'){sAmt=min(inv[sLet],sAmt+1);sfx('ui');}else if(b.act==='max'){sAmt=inv[sLet];sfx('ui');}
   else if(b.act==='sell')doSell(sAmt);else if(b.act==='all')doSell(inv[sLet]);else if(b.act==='cls'){ui='none';sfx('ui');}
 }
-function buy(){if(!inSt()){say('ストアの中で B を押してください');return sfx('error');}if(boxes>=MBX)return say('□ はこれ以上持てません');if(coins<BPR){say(`◎ が足りません(必要: ${BPR})`);return sfx('error');}coins-=BPR;boxes++;sfx('buy');say('□ を購入しました(E で作る)');}
+function buy(){if(!inSt()){say('ストアの中で B を押してください');return sfx('error');}if(boxes>=MBX)return say('□ はこれ以上持てません');if(coins<BPR){say(`◎ が足りません(必要: ${BPR})`);return sfx('error');}coins-=BPR;boxes++;sfx('buy');if(!isGuest())saveGame(1);say('□ を購入しました(E で作る)');}
 
 //PHYS
 const isSol=(x,y)=>x<0||x>=W||y>=H?1:y<0?0:!!(ter[x][y]||objg[x][y]?.sol||isDoorSol(x,y)),ladAt=(x,y)=>inB(x,y)&&objg[x][y]?.tp==='ladder';
@@ -1190,6 +1258,7 @@ function hurtP(d,fx,frc){
     cInit=0;
     say(drpN>0?`やられた! 地上で復活します(ツール消失・文字${drpN}個ドロップ・5分で消失・◎保持)`:'やられた! 地上で復活します(ツール消失・◎保持)');
   }
+    if(!isGuest())saveGame(1);
 }
 function reap(){
   for(const e of ens){
@@ -1245,7 +1314,7 @@ function trigSD(e){
   for(const o of ens)if(o!==e&&hyp((o.x+o.w/2-ex)/RX,(o.y+o.h/2-ey)/RY)<=1.1)o.hp=0;
   const mExp={x:ex,y:ey,t:1.35,mx:1.35,R:340};exps.push(mExp);
   for(let i=0;i<10;i++){const a=PI*2*i/10,d=3+rnd()*10;exps.push({x:ex+cos(a)*d,y:ey+sin(a)*d*.5,t:.9+rnd()*.4,mx:1.3,R:140+rnd()*90});}
-  sFlsh=cShk=.95;sfx('boom');setTimeout(()=>sfx('boom'),120);e.hp=0;reap();cleared=1;clearT=0;clearHide=0;setTimeout(()=>sfx('craft'),700);
+  sFlsh=cShk=.95;sfx('boom');setTimeout(()=>sfx('boom'),120);e.hp=0;reap();cleared=1;clearT=0;clearHide=0;if(!isGuest())saveGame(1);setTimeout(()=>sfx('craft'),700);
   const m='💥 BOSS αβγ GOLEM が自爆し、周囲一帯が焼け野原になった…！';say(m);
   if(isHost()&&MP.connected){mpTileChg(chg);mpSyncObjs();mpSend({t:'fx_evt',sfx:'boom',exp:mExp,shk:.95,flsh:.95,msg:m});}
 }
@@ -1815,9 +1884,9 @@ function updObjs(dt){
   for(const o of objs)if(!hit.has(o)&&o.eDT>0)o.eDT=max(0,o.eDT-dt*.5);reap();
 }
 function nearCont(){const a=aimCell(),[px,py]=ctr(P);let b=null,bd=3.3;for(const o of objs){if(!isCont(o.tp))continue;const d=hyp(o.x+.5-px,o.y+.5-py)-(a&&a[0]===o.x&&a[1]===o.y?1:0);if(d<bd){bd=d;b=o;}}return b;}
-function takeCont(i){const o=cObj,it=o?.it[i];if(!it)return;if(it.k==='tl'){if(tls.findIndex(x=>!x)<0){say('空きのツール枠がありません');return sfx('error');}}else{if(rInv[it.r]>=CAP){say('その元素は満杯です');return sfx('error');}}if(isGuest()){mpSend({t:'cont_op',x:o.x,y:o.y,op:'take',i});return;}if(it.k==='tl')giveTl(it.tl);else rInv[it.r]++;o.it.splice(i,1);cSel=clp(cSel,0,4);refObj(o);mpSyncObjs();sfx('equip');}
-function putTlCont(i){const o=cObj;if(!o)return;if(i>=tls.length||!tls[i]){say('その枠は空です');return sfx('error');}if(o.it.length>=5){say('いっぱいです(最大 5)');return sfx('error');}if(o.tp==='craft'&&tls[i].text==='craft')return say('craft の中に craft は入れられません');if(isGuest()){mpSend({t:'cont_op',x:o.x,y:o.y,op:'put_tl',sl:i,tl:deepC(tls[i])});return;}const ins=tls[i];if(o.tp==='craft'&&ins.text==='wall'&&ins.dur!=null)ins.dur=max(0,ins.dur-1);o.it.push({k:'tl',tl:ins});if(held===i)held=-1;tls[i]=null;cSel=clp(cSel,0,4);refObj(o);mpSyncObjs();sfx('equip');}
-function putRnCont(rk){const o=cObj;if(!o)return;if(o.tp!=='craft'){say('chest にはツールだけ入れられます');return sfx('error');}const r=RUNES.find(q=>q.k===rk);if(!r||rInv[r.k]<=0){say(`${r?.n||''}の元素がありません`);return sfx('error');}if(o.it.length>=5){say('いっぱいです(最大 5)');return sfx('error');}if(isGuest()){mpSend({t:'cont_op',x:o.x,y:o.y,op:'put_rn',rk});return;}rInv[r.k]--;o.it.push({k:'rn',r:r.k});cSel=clp(cSel,0,4);refObj(o);mpSyncObjs();sfx('equip');}
+function takeCont(i){const o=cObj,it=o?.it[i];if(!it)return;if(it.k==='tl'){if(tls.findIndex(x=>!x)<0){say('空きのツール枠がありません');return sfx('error');}}else{if(rInv[it.r]>=CAP){say('その元素は満杯です');return sfx('error');}}if(isGuest()){mpSend({t:'cont_op',x:o.x,y:o.y,op:'take',i});return;}if(it.k==='tl')giveTl(it.tl);else rInv[it.r]++;o.it.splice(i,1);cSel=clp(cSel,0,4);refObj(o);mpSyncObjs();sfx('equip');saveGame(1);}
+function putTlCont(i){const o=cObj;if(!o)return;if(i>=tls.length||!tls[i]){say('その枠は空です');return sfx('error');}if(o.it.length>=5){say('いっぱいです(最大 5)');return sfx('error');}if(o.tp==='craft'&&tls[i].text==='craft')return say('craft の中に craft は入れられません');if(isGuest()){mpSend({t:'cont_op',x:o.x,y:o.y,op:'put_tl',sl:i,tl:deepC(tls[i])});return;}const ins=tls[i];if(o.tp==='craft'&&ins.text==='wall'&&ins.dur!=null)ins.dur=max(0,ins.dur-1);o.it.push({k:'tl',tl:ins});if(held===i)held=-1;tls[i]=null;cSel=clp(cSel,0,4);refObj(o);mpSyncObjs();sfx('equip');saveGame(1);}
+function putRnCont(rk){const o=cObj;if(!o)return;if(o.tp!=='craft'){say('chest にはツールだけ入れられます');return sfx('error');}const r=RUNES.find(q=>q.k===rk);if(!r||rInv[r.k]<=0){say(`${r?.n||''}の元素がありません`);return sfx('error');}if(o.it.length>=5){say('いっぱいです(最大 5)');return sfx('error');}if(isGuest()){mpSend({t:'cont_op',x:o.x,y:o.y,op:'put_rn',rk});return;}rInv[r.k]--;o.it.push({k:'rn',r:r.k});cSel=clp(cSel,0,4);refObj(o);mpSyncObjs();sfx('equip');saveGame(1);}
 function contKey(e){
   const o=cObj;if(!o){ui='none';return;}const c=e.code;
   if(!['Escape','KeyE','ArrowLeft','KeyA','ArrowRight','KeyD','Enter','Space','KeyZ','KeyX','KeyC','KeyV'].includes(c)&&!/^Digit[1-9]$/.test(c))return;
@@ -2605,9 +2674,9 @@ function drwPause(){
   const sx=134,sy=180,sw=500,sh=58;
   fr(sx,sy,sw,sh,'rgba(12,22,18,.94)');sr(sx+.5,sy+.5,sw-1,sh-1,'#5a9e6f',1.5);
   sf(12,'bold');X.textAlign='left';
-  ft(saveMeta?`セーブ: Day${saveMeta.day} ${saveMeta.tm} / ◎${saveMeta.coins} (${fmtSaveDate(saveMeta.at)})`:'セーブデータ: なし（60秒ごとに自動保存）',sx+12,sy+14,saveMeta?'#9fe8b8':'#899');
-  [['save','セーブ',96,'#ffe45c'],['load','ロード',96,'#6f6'],['exp_save','ファイル書出',126,'#5ce1ff'],['imp_save','ファイル読込',126,'#c77dff']].forEach(([act,lb,bw,col],i)=>{
-    const bx=sx+12+[0,104,208,342][i],by=sy+26,hov=hitR(mx,my,{x:bx,y:by,w:bw,h:24});
+  ft(saveMeta?`セーブ(LocalStorage): Day${saveMeta.day} ${saveMeta.tm} / ◎${saveMeta.coins} (${fmtSaveDate(saveMeta.at)})`:'セーブデータ(LocalStorage): なし（30秒ごと＋行動時に自動保存）',sx+12,sy+14,saveMeta?'#9fe8b8':'#899');
+  [['save','セーブ',140,'#ffe45c'],['load','ロード',140,'#6f6'],['del_save','データ削除',140,'#ff6b6b']].forEach(([act,lb,bw,col],i)=>{
+    const bx=sx+12+i*168,by=sy+26,hov=hitR(mx,my,{x:bx,y:by,w:bw,h:24});
     drwBtn(bx,by,bw,24,lb,{st:hov?'#fff':col,c:col,fill:hov?'rgba(45,65,58,.95)':'rgba(20,30,28,.92)',lw:hov?2:1,fn:`bold 12px ${MF}`});
     MP.pBtns.push({x:bx,y:by,w:bw,h:24,act});
   });
