@@ -125,7 +125,7 @@ kbd{background:#16241d;border:1px solid #4a8564;border-bottom-width:2px;border-r
       <div id=introHint class=intro-hint>ボタンまたは Enter / Space でセーブデータを選択</div>
     </div>
   </div>
-</div><dialog id="savePicker" aria-labelledby="savePickerTitle"><h2 id="savePickerTitle">セーブデータを選択</h2><p>各スロットは独立したワールドです。プレイ中は選択中のスロットに自動保存されます。</p><div id="savePickerList"></div><div id="savePickerStatus" role="status"></div><button id="savePickerClose" type="button">戻る</button></dialog><canvas id=c></canvas><div id=chatBox><span style="color:#5ce1ff;font-weight:bold;font-size:13px">💬 COMMENT</span><input id=chatIn maxlength=40 autocomplete=off placeholder="コメント入力 (Enter送信 / Esc取消)"></div><script>
+</div><dialog id="savePicker" aria-labelledby="savePickerTitle"><h2 id="savePickerTitle">セーブデータを選択</h2><p>各スロットは独立したワールドです。選択中のスロットに自動保存されます。プレイ中のスロットを削除するには、別のスロットに切り替えるかタイトル画面に戻ってください。</p><div id="savePickerList"></div><div id="savePickerStatus" role="status"></div><button id="savePickerClose" type="button">戻る</button></dialog><canvas id=c></canvas><div id=chatBox><span style="color:#5ce1ff;font-weight:bold;font-size:13px">💬 COMMENT</span><input id=chatIn maxlength=40 autocomplete=off placeholder="コメント入力 (Enter送信 / Esc取消)"></div><script>
 //CFG
 const M=Math,flr=M.floor,cil=M.ceil,rnd=M.random,abs=M.abs,hyp=M.hypot,sin=M.sin,cos=M.cos,min=M.min,max=M.max,PI=M.PI,chr=String.fromCharCode,nowMs=()=>performance.now();
 const GY=6,W=96,BAND=20,VW=32,VH=18,CW=24,CH=32,GH=VH*CH,HH=226,MSPD=7,ACC=70,GRV=24,JMP=10.5,DGH=1.65,DGP=.82;
@@ -817,10 +817,12 @@ const slotKey=n=>n===1?SAVE_KEY:SAVE_KEY+'_slot_'+n;
 const validSlot=n=>Number.isInteger(n)&&n>=1&&n<=SAVE_SLOT_COUNT;
 function readSlot(n){
   if(!validSlot(n))return{state:'error'};
-  try{const raw=localStorage.getItem(slotKey(n));if(raw===null)return{state:'empty'};
+  let raw;try{raw=localStorage.getItem(slotKey(n));}catch{return{state:'error'};}
+  if(raw===null)return{state:'empty'};
+  try{
     const d=JSON.parse(raw);if(!d||d.v!==1||!d.P||!d.band||!Number.isFinite(d.P.x)||!Number.isFinite(d.P.y)||!Number.isInteger(d.H)||d.H<=0||d.band.y0!==0||d.band.y1!==d.H)return{state:'invalid'};
     return{state:'saved',data:d};
-  }catch{return{state:'error'};}
+  }catch{return{state:'invalid'};}
 }
 function slotMeta(d){
   const day=flr(((d.gTime??10)+1e-7)/24),hr=(((d.gTime??10)%24)+24)%24,m=flr(hr*60+1e-4);
