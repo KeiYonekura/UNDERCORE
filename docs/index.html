@@ -265,18 +265,11 @@ const totLet=()=>Object.values(inv).reduce((a,b)=>a+b,0),syncM=()=>{mwx=mx+cOx;m
 
 //MP
 const MP_CHARS='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const MP_ICE=[
-  {urls:'stun:stun.l.google.com:19302'},
-  {urls:'stun:stun1.l.google.com:19302'},
-  {urls:'stun:stun2.l.google.com:19302'},
-  {urls:'stun:stun3.l.google.com:19302'},
-  {urls:'stun:stun4.l.google.com:19302'},
-  {urls:'stun:stun.cloudflare.com:3478'},
-  {urls:'stun:global.stun.twilio.com:3478'}
-];
-const MP_PEER_OPT={debug:0,pingInterval:5000,config:{iceServers:MP_ICE,iceCandidatePoolSize:10}};
-const MP_PEER_OPT_ALT={host:'0.peerjs.com',port:443,path:'/',secure:true,debug:0,pingInterval:5000,config:{iceServers:MP_ICE,iceCandidatePoolSize:10}};
-const MP={role:'none',code:'',status:'',err:0,busy:0,mode:'menu',inCode:'',connected:0,transport:'',peer:null,conn:null,bc:null,bcId:rnd().toString(36).slice(2,8),syncT:0,lastRx:0,saved:null,drpSeq:1,pBtns:[],reqH:0,joinTm:null,joinReqIv:null,chSeq:1,rxBuf:{},txQ:[],txBusy:0,initSent:0};
+// Keep PeerJS's built-in ICE configuration, including its public TURN fallback.
+const MP_PEER_OPT={host:'0.peerjs.com',port:443,path:'/',secure:true,debug:1,pingInterval:5000};
+const MP_PREFIX='undercore-v3-';
+const MP_JOIN_TIMEOUT=60000;
+const MP={role:'none',code:'',status:'',err:0,busy:0,mode:'menu',inCode:'',connected:0,transport:'',peer:null,conn:null,bc:null,bcId:rnd().toString(36).slice(2,8),syncT:0,lastRx:0,saved:null,drpSeq:1,pBtns:[],reqH:0,joinTm:null,joinReqIv:null,chSeq:1,rxBuf:{},txQ:[],txBusy:0,initSent:0,epoch:0,bcRemote:null,ready:false,initTm:null};
 let R=null;
 const isHost=()=>MP.role==='host',isGuest=()=>MP.role==='guest',mpActive=()=>MP.role!=='none',hasRem=()=>!!(MP.connected&&R);
 const mkCode=()=>{let s='';for(let i=0;i<6;i++)s+=MP_CHARS[flr(rnd()*MP_CHARS.length)];return s;};
@@ -370,7 +363,7 @@ function mpFlushTx(){
   if(!c||!c.open){MP.txQ.length=0;return;}
   MP.txBusy=1;
   const pump=()=>{
-    if(!MP.conn||MP.conn!==c||!c.open){MP.txQ.length=0;MP.txBusy=0;return;}
+    if(MP.conn!==c)return;if(!c.open){MP.txQ.length=0;MP.txBusy=0;return;}
     const dc=c.dataChannel;
     if(dc&&dc.bufferedAmount>65536){setTimeout(pump,25);return;}
     let sent=0;
@@ -385,12 +378,12 @@ function mpFlushTx(){
   pump();
 }
 function mpSendRaw(m){
-  if(MP.transport==='bc'&&MP.bc){try{MP.bc.postMessage({from:MP.bcId,d:m});}catch{}}
+  if(MP.transport==='bc'&&MP.bc&&MP.bcRemote){try{MP.bc.postMessage({from:MP.bcId,to:MP.bcRemote,d:m});}catch{}}
   else if(MP.transport==='peer'&&MP.conn&&MP.conn.open){
     try{
       const s=JSON.stringify(m);
       if(s.length<=3500){
-        if(MP.txQ.length)MP.txQ.push(m),mpFlushTx();
+        if(MP.txQ.length||MP.txBusy)MP.txQ.push(m),mpFlushTx();
         else MP.conn.send(m);
       }else{
         const id=MP.chSeq++,cs=3500,n=cil(s.length/cs);
@@ -422,6 +415,8 @@ function mpTileChg(cells){if(!isHost()||!MP.connected||!cells.length)return;mpSe
 function mpSyncObjs(){if(!isHost()||!MP.connected)return;mpSend({t:'obj_all',objs:objs.map(serObj)});}
 function mpReqDepth(y){const ty=cil(y/BAND)*BAND;if(ty<=MP.reqH)return;MP.reqH=ty;mpSend({t:'need_depth',y:ty});}
 function mpCleanup(delayClose=0){
+  MP.epoch++;MP.bcRemote=null;MP.ready=false;
+  if(MP.initTm){clearTimeout(MP.initTm);MP.initTm=null;}
   if(MP.joinTm){clearTimeout(MP.joinTm);MP.joinTm=null;}
   if(MP.joinReqIv){clearInterval(MP.joinReqIv);MP.joinReqIv=null;}
   const oc=MP.conn,op=MP.peer,ob=MP.bc;
@@ -434,142 +429,137 @@ function mpCleanup(delayClose=0){
   if(delayClose)setTimeout(fin,80);else fin();
   MP.connected=0;MP.transport='';MP.busy=0;MP.reqH=0;MP.rxBuf={};MP.initSent=0;R=null;
 }
-function mpHost(retry=0,useAlt=0){
+// One pending guest per host; ignore callbacks from abandoned connections.
+function mpResetGuest(reason){
+  const c=MP.conn;MP.conn=null;
+  if(MP.initTm){clearTimeout(MP.initTm);MP.initTm=null;}
+  MP.connected=0;MP.ready=false;MP.transport='';MP.bcRemote=null;MP.initSent=0;MP.rxBuf={};MP.txQ.length=0;MP.txBusy=0;R=null;
+  if(c)try{c.close();}catch{}
+  MP.status=reason||'ゲストの参加を待機中...';
+}
+function mpBeginGuest(){
+  if(MP.initSent)return;
+  MP.initSent=1;MP.lastRx=nowMs();MP.status='ワールドデータ送信中...';
+  mpSendWorldInit();
+  const epoch=MP.epoch;
+  MP.initTm=setTimeout(()=>{if(epoch===MP.epoch&&!MP.connected)mpResetGuest('初期同期がタイムアウトしました（再待機中）');},MP_JOIN_TIMEOUT);
+}
+function mpHost(retry=0){
   mpCleanup();
-  const code=MP.code&&retry>0?MP.code:mkCode();
+  const epoch=MP.epoch,code=retry&&MP.code?MP.code:mkCode();
   MP.role='host';MP.code=code;MP.mode='menu';MP.err=0;MP.status='通信ライブラリ準備中...';
-  const pid='asciidig-v2-'+code;
+  const valid=()=>MP.epoch===epoch&&isHost();
+  const receive=d=>{
+    if(!d)return;
+    if(d.t==='join_req'){mpBeginGuest();return;}
+    if(d.t==='world_ack'&&MP.initSent&&!MP.connected){
+      if(MP.initTm){clearTimeout(MP.initTm);MP.initTm=null;}
+      MP.connected=true;MP.lastRx=nowMs();MP.status='ゲストが参加しました！（2人でプレイ中）';sfx('craft');say('ゲストがルームに参加しました！');return;
+    }
+    if(MP.connected)mpHandleMsg(d);
+  };
   if(typeof BroadcastChannel!=='undefined'&&location.protocol!=='file:'){
     try{
-      const bc=new BroadcastChannel('asciidig-mp-'+code);MP.bc=bc;
+      const bc=new BroadcastChannel(MP_PREFIX+code);MP.bc=bc;
       bc.onmessage=ev=>{
-        const m=ev.data;if(!m||m.from===MP.bcId)return;
+        if(!valid())return;
+        const m=ev.data;if(!m||m.from===MP.bcId||m.to&&m.to!==MP.bcId)return;
         if(m.d?.t==='bc_join'){
-          if(MP.connected){try{bc.postMessage({from:MP.bcId,d:{t:'room_full'}});}catch{}return;}
-          MP.transport='bc';MP.connected=1;MP.lastRx=nowMs();MP.status='ゲストが参加しました！（2人でプレイ中）';
-          mpSend({t:'bc_welcome',code});mpSendWorldInit();sfx('craft');say('ゲストがルームに参加しました！');
-        }else if(MP.transport==='bc')mpHandleMsg(m.d);
+          if(MP.transport&&MP.bcRemote!==m.from){bc.postMessage({from:MP.bcId,to:m.from,d:{t:'room_full'}});return;}
+          MP.transport='bc';MP.bcRemote=m.from;mpSendRaw({t:'bc_welcome',code});mpBeginGuest();
+        }else if(MP.transport==='bc'&&m.from===MP.bcRemote)receive(m.d);
       };
     }catch{}
   }
   ensurePeerLib(ok=>{
-    if(MP.role!=='host')return;
-    if(!ok){
-      MP.status=MP.bc?'ゲストの参加を待機中...（同一ブラウザ通信のみ）':'オフラインのため外部接続できません';
-      return;
-    }
-    MP.status='シグナリングサーバーに接続中...';
+    if(!valid())return;
+    if(!ok){if(!MP.transport)MP.status=MP.bc?'通信ライブラリ取得失敗（同一ブラウザのみ）':'通信ライブラリ取得失敗';return;}
+    if(!MP.transport)MP.status='シグナリングサーバーに接続中...';
     try{
-      const peer=new Peer(pid,useAlt?MP_PEER_OPT_ALT:MP_PEER_OPT);MP.peer=peer;
-      peer.on('open',()=>{if(MP.role==='host'&&!MP.connected)MP.status='ゲストの参加を待機中...（オンライン対応）';});
-      peer.on('disconnected',()=>{if(MP.role==='host'&&MP.peer===peer&&!peer.destroyed){try{peer.reconnect();}catch{}}});
+      const peer=new Peer(MP_PREFIX+code,MP_PEER_OPT);MP.peer=peer;
+      peer.on('open',()=>{if(valid()&&MP.peer===peer){MP.ready=true;MP.err=0;if(!MP.transport)MP.status='参加待機中（オンライン接続可能）';}});
+      peer.on('disconnected',()=>{if(valid()&&MP.peer===peer&&!peer.destroyed){MP.ready=false;if(!MP.transport)MP.status='サーバー再接続中...';try{peer.reconnect();}catch{}}});
       peer.on('connection',conn=>{
-        if(MP.connected&&MP.conn!==conn){conn.on('open',()=>{try{conn.send({t:'room_full'});}catch{}setTimeout(()=>conn.close(),200);});return;}
-        MP.conn=conn;MP.transport='peer';MP.initSent=0;MP.rxBuf={};MP.txQ.length=0;MP.txBusy=0;
-        MP.status='ゲストとP2P経路を確立中...';
-        const sendInit=(force=0)=>{
-          if(MP.conn!==conn||!conn.open)return;
-          if(MP.initSent&&!force)return;
-          MP.initSent=1;MP.connected=1;MP.lastRx=nowMs();MP.status='ゲストが参加しました！（2人でプレイ中）';
-          mpSendWorldInit();if(!force){sfx('craft');say('ゲストがルームに参加しました！');}
-        };
-        const onOpen=()=>{MP.lastRx=nowMs();setTimeout(()=>{if(MP.conn===conn&&!MP.initSent)sendInit(0);},350);};
-        if(conn.open)onOpen();
-        conn.on('open',onOpen);
-        conn.on('data',d=>{
-          d=mpUnpackChunk(d);if(!d)return;
-          if(d.t==='join_req'){if(MP.conn===conn)sendInit(MP.initSent?1:0);return;}
-          mpHandleMsg(d);
-        });
-        const onDrop=()=>{if(MP.role==='host'&&MP.conn===conn){MP.connected=0;MP.conn=null;MP.transport='';MP.initSent=0;MP.rxBuf={};MP.txQ.length=0;MP.txBusy=0;R=null;MP.status='ゲストが退出しました（再待機中...）';say('ゲストが退出しました');sfx('ui');}};
-        conn.on('close',onDrop);
-        conn.on('error',onDrop);
+        if(!valid()||MP.peer!==peer){conn.close();return;}
+        if(MP.transport){const full=()=>{try{conn.send({t:'room_full'});}catch{}setTimeout(()=>conn.close(),300);};if(conn.open)full();else conn.on('open',full);return;}
+        MP.conn=conn;MP.transport='peer';MP.initSent=0;MP.rxBuf={};MP.txQ.length=0;MP.txBusy=0;MP.status='ゲストとP2P経路を確立中...';
+        const current=()=>valid()&&MP.conn===conn;
+        MP.initTm=setTimeout(()=>{if(current()&&!MP.connected)mpResetGuest('P2P接続タイムアウト（再待機中）');},MP_JOIN_TIMEOUT);
+        const open=()=>{if(current()){if(MP.initTm){clearTimeout(MP.initTm);MP.initTm=null;}mpBeginGuest();}};
+        conn.on('data',d=>{if(current())receive(mpUnpackChunk(d));});
+        conn.on('open',open);if(conn.open)open();
+        const drop=()=>{if(current())mpResetGuest('ゲストが切断しました（再待機中）');};
+        conn.on('close',drop);conn.on('error',drop);
       });
       peer.on('error',e=>{
-        if(MP.role!=='host')return;
-        if(e.type==='unavailable-id'&&retry<3){MP.code='';mpHost(retry+1,useAlt);return;}
-        if((e.type==='network'||e.type==='server-error'||e.type==='socket-error'||e.type==='socket-closed')&&!useAlt&&retry<1){mpHost(retry+1,1);return;}
-        if(e.type==='network'||e.type==='server-error'){if(MP.peer===peer&&!peer.destroyed){setTimeout(()=>{try{if(MP.role==='host'&&MP.peer===peer&&peer.disconnected)peer.reconnect();}catch{}},2000);}return;}
-        if(MP.bc)MP.status='待機中（同一ブラウザ内通信のみ利用可能）';
-        else{MP.err=1;MP.status='通信サーバー接続エラー: '+e.type;}
+        if(!valid()||MP.peer!==peer)return;
+        if(e.type==='unavailable-id'&&retry<3&&!MP.transport){MP.code='';mpHost(retry+1);return;}
+        if(!MP.connected&&!MP.transport){MP.err=1;MP.status='通信サーバー: '+e.type+(MP.bc?'（同一ブラウザのみ）':'');}
       });
-    }catch{MP.status=MP.bc?'待機中（同一ブラウザ内通信）':'PeerJSの初期化に失敗しました';}
+    }catch(e){if(!MP.transport){MP.err=1;MP.status='PeerJS初期化失敗: '+e.message;}}
   });
-  sfx('open');say(`ルームを作成しました！パスワード: ${code}`);
+  sfx('open');say('ルームを作成しました！コード: '+code);
 }
-function mpJoin(raw,useAlt=0){
+function mpJoin(raw){
   const code=(raw||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
-  if(code.length<4){MP.err=1;MP.status='パスワードを入力してください';return sfx('error');}
-  mpCleanup();
-  MP.busy=1;MP.err=0;MP.code=code;MP.status=`ルーム ${code} に接続中...`;
-  let settled=0;
-  const fail=msg=>{if(settled)return;settled=1;mpCleanup();MP.role='none';MP.err=1;MP.status=msg;sfx('error');};
-  MP.joinTm=setTimeout(()=>fail('ルームが見つかりません（パスワード・通信環境を確認）'),20000);
+  if(code.length!==6){MP.err=1;MP.status='6文字のルームコードを入力してください';return sfx('error');}
+  mpCleanup();const epoch=MP.epoch;
+  MP.busy=1;MP.err=0;MP.code=code;MP.status='ルーム '+code+' に接続中...';
+  const valid=()=>MP.epoch===epoch;
+  let settled=false,stage='ルーム検索',startTimer=null;
+  const fail=msg=>{if(!valid()||settled)return;settled=true;if(startTimer)clearTimeout(startTimer);mpCleanup();MP.role='none';MP.err=1;MP.status=msg;sfx('error');};
+  const timeout=()=>{if(MP.joinTm)clearTimeout(MP.joinTm);MP.joinTm=setTimeout(()=>fail(stage+'がタイムアウトしました'),MP_JOIN_TIMEOUT);};
+  timeout();
+  const receive=d=>{
+    if(!valid()||!d)return;
+    if(d.t==='room_full'){fail('このルームは満員です');return;}
+    if(d.t==='world_init'){
+      if(settled){mpSendRaw({t:'world_ack'});return;}
+      try{mpHandleMsg(d);}catch(e){fail('ワールド同期エラー: '+e.message);return;}
+      settled=true;if(startTimer)clearTimeout(startTimer);
+      if(MP.joinTm){clearTimeout(MP.joinTm);MP.joinTm=null;}
+      if(MP.joinReqIv){clearInterval(MP.joinReqIv);MP.joinReqIv=null;}
+      mpSendRaw({t:'world_ack'});return;
+    }
+    if(settled)mpHandleMsg(d);
+  };
   const startPeer=()=>{
-    if(settled)return;
-    MP.status='通信ライブラリ準備中...';
+    if(!valid()||settled||MP.transport==='bc')return;
+    if(MP.bc){const bc=MP.bc;MP.bc=null;bc.close();}
+    stage='通信ライブラリ読み込み';MP.status=stage+'中...';timeout();
     ensurePeerLib(ok=>{
-      if(settled)return;
-      if(!ok){fail('通信ライブラリが読み込めませんでした（ネット接続を確認）');return;}
-      MP.status='シグナリングサーバーに接続中...';
+      if(!valid()||settled)return;
+      if(!ok){fail('通信ライブラリが読み込めません');return;}
+      stage='シグナリング接続';MP.status=stage+'中...';timeout();
       try{
-        const peer=new Peer(useAlt?MP_PEER_OPT_ALT:MP_PEER_OPT);MP.peer=peer;
+        const peer=new Peer(MP_PEER_OPT);MP.peer=peer;
         peer.on('open',()=>{
-          if(settled)return;
-          MP.status=`ルーム ${code} へP2P接続中...`;
-          const conn=peer.connect('asciidig-v2-'+code,{reliable:true});MP.conn=conn;
-          const reqWorld=()=>{
-            if(settled||MP.conn!==conn||!conn.open)return;
-            try{conn.send({t:'join_req'});}catch{}
-          };
-          const onOpen=()=>{
-            if(settled)return;
-            MP.transport='peer';MP.lastRx=nowMs();MP.status='ワールドデータ受信中...';
-            reqWorld();
-            if(!MP.joinReqIv)MP.joinReqIv=setInterval(reqWorld,650);
-          };
-          if(conn.open)onOpen();
-          conn.on('open',onOpen);
-          conn.on('data',d=>{
-            d=mpUnpackChunk(d);if(!d)return;
-            if(d.t==='room_full'){fail('このルームはすでに満員です（2人プレイ中）');return;}
-            if(d.t==='world_init'&&!settled){
-              settled=1;
-              if(MP.joinTm){clearTimeout(MP.joinTm);MP.joinTm=null;}
-              if(MP.joinReqIv){clearInterval(MP.joinReqIv);MP.joinReqIv=null;}
-              if(MP.bc){try{MP.bc.close();}catch{}MP.bc=null;}
-              MP.transport='peer';
-            }
-            mpHandleMsg(d);
-          });
-          conn.on('close',()=>{if(MP.role==='guest')mpLeave(1,'ホストとの接続が切れました。自分のワールドに戻ります');else if(!settled)fail('接続が切断されました');});
-          conn.on('error',()=>fail('接続に失敗しました'));
+          if(!valid()||settled||MP.peer!==peer)return;
+          stage='P2P接続';MP.status=stage+'中...';timeout();
+          const conn=peer.connect(MP_PREFIX+code,{reliable:true,serialization:'json'});MP.conn=conn;
+          const current=()=>valid()&&MP.conn===conn;
+          const open=()=>{if(!current()||settled)return;MP.transport='peer';MP.lastRx=nowMs();stage='ワールド受信';MP.status=stage+'中...';timeout();mpSendRaw({t:'join_req'});};
+          conn.on('data',d=>{if(!current())return;if(d?.t==='_ch'&&!settled){stage='ワールド受信';timeout();}receive(mpUnpackChunk(d));});
+          conn.on('open',open);if(conn.open)open();
+          const drop=()=>{if(!current())return;if(settled&&isGuest())mpLeave(1,'ホストとの接続が切れました');else fail(stage+'で切断されました');};
+          conn.on('close',drop);conn.on('error',e=>{if(!current())return;if(settled&&isGuest())drop();else fail(stage+'エラー: '+(e.type||e.message||'不明'));});
         });
-        peer.on('error',e=>{
-          if(settled)return;
-          if((e.type==='network'||e.type==='server-error'||e.type==='socket-error')&&!useAlt){
-            if(MP.joinTm){clearTimeout(MP.joinTm);MP.joinTm=null;}
-            try{peer.destroy();}catch{}MP.peer=null;
-            mpJoin(code,1);return;
-          }
-          fail(e.type==='peer-unavailable'?'ルームが見つかりません（パスワードを確認してください）':'接続エラー: '+e.type);
-        });
-      }catch{fail('接続の初期化に失敗しました');}
+        peer.on('error',e=>{if(!valid()||settled||MP.peer!==peer)return;fail(e.type==='peer-unavailable'?'ルームが見つかりません（コード・ホストの待機状態を確認）':stage+'エラー: '+e.type);});
+      }catch(e){fail('接続初期化エラー: '+e.message);}
     });
   };
   if(typeof BroadcastChannel!=='undefined'&&location.protocol!=='file:'){
     try{
-      const bc=new BroadcastChannel('asciidig-mp-'+code);MP.bc=bc;
+      const bc=new BroadcastChannel(MP_PREFIX+code);MP.bc=bc;
       bc.onmessage=ev=>{
-        const m=ev.data;if(!m||m.from===MP.bcId)return;
-        if(m.d?.t==='room_full'){fail('このルームはすでに満員です（2人プレイ中）');return;}
-        if(m.d?.t==='bc_welcome'&&!settled){MP.transport='bc';MP.lastRx=nowMs();}
-        if(m.d?.t==='world_init'&&!settled){settled=1;if(MP.joinTm){clearTimeout(MP.joinTm);MP.joinTm=null;}if(MP.peer){try{MP.peer.destroy();}catch{}MP.peer=null;}MP.transport='bc';}
-        mpHandleMsg(m.d);
+        if(!valid()||MP.bc!==bc)return;
+        const m=ev.data;if(!m||m.from===MP.bcId||m.to!==MP.bcId)return;
+        if(m.d?.t==='bc_welcome'&&!settled){MP.transport='bc';MP.bcRemote=m.from;stage='ローカルワールド受信';MP.status=stage+'中...';timeout();return;}
+        if(m.d?.t==='room_full'&&!settled){fail('このルームは満員です');return;}
+        if(MP.transport==='bc'&&m.from===MP.bcRemote)receive(m.d);
       };
       bc.postMessage({from:MP.bcId,d:{t:'bc_join'}});
-      setTimeout(()=>{if(!settled&&MP.transport!=='bc')startPeer();},280);
-      return;
+      startTimer=setTimeout(startPeer,1000);return;
     }catch{}
   }
   startPeer();
@@ -596,7 +586,7 @@ function mpHandleMsg(m){
   if(m.t==='ping')return;
   if(m.t==='chat'){if(R&&typeof m.text==='string'){const tx=m.text.trim().slice(0,40);if(tx)R.chat={text:tx,tm:5.5,mx:5.5};}return;}
   if(m.t==='room_close'){if(isGuest())mpLeave(0,'ホストがルームを終了しました。自分のワールドに戻ります');return;}
-  if(m.t==='leave'){if(isHost()){MP.connected=0;if(MP.conn){try{MP.conn.close();}catch{}MP.conn=null;}MP.transport='';R=null;MP.status='ゲストが退出しました（再待機中...）';say('ゲストが退出しました');sfx('ui');}return;}
+  if(m.t==='leave'){if(isHost()){mpResetGuest('ゲストが退出しました（再待機中...）');say('ゲストが退出しました');sfx('ui');}return;}
   if(m.t==='pvp'){
     if(m.bossBoom){if(!P.god){if(P.hp<=5)hurtP(P.hp+P.sp,m.fx,1);else{hurtP(P.sp+(P.hp-5),m.fx,1);P.hp=5;P.inv=max(P.inv,2.0);}}return;}
     if(m.dmg>0)hurtP(m.dmg,m.fx,m.frc);
@@ -618,7 +608,8 @@ function mpHandleMsg(m){
   }
   // Guest receives from Host
   if(m.t==='world_init'){
-    if(MP.role!=='guest')saveMyWorld();
+    if(isGuest())return;
+    saveMyWorld();
     H=0;for(let x=0;x<W;x++){ter[x]=[];til[x]=[];bed[x]=[];bWall[x]=[];rmAt[x]=[];rar[x]=[];sco[x]=[];objg[x]=[];}
     unpackBand(m.band);if(Array.isArray(m.surfY))for(let x=0;x<W;x++)surfY[x]=m.surfY[x]??GY;
     rooms.length=0;rooms.push(...m.rooms);bossRid=m.bossRid;bossDoor=m.bossDoor||null;bossRevealed=m.bossRevealed||0;
@@ -749,11 +740,13 @@ function mpTick(dt){
   if(!MP.connected)return;
   if(nowMs()-MP.lastRx>25000){
     if(isGuest())mpLeave(0,'ホストからの応答が途絶えました。自分のワールドに戻ります');
-    else if(isHost()){MP.connected=0;if(MP.conn){try{MP.conn.close();}catch{}MP.conn=null;}MP.transport='';MP.initSent=0;MP.rxBuf={};MP.txQ.length=0;MP.txBusy=0;R=null;MP.status='ゲストとの通信が途絶えました（再待機中...）';say('ゲストが切断されました');}
+    else if(isHost()){mpResetGuest('ゲストとの通信が途絶えました（再待機中...）');say('ゲストが切断されました');}
     return;
   }
   if((MP.syncT-=dt)>0)return;
-  MP.syncT=.05;
+  MP.syncT=.1;
+  // Do not enqueue stale snapshots while the reliable channel is busy.
+  if(MP.transport==='peer'&&(MP.txQ.length||MP.txBusy||MP.conn?.dataChannel?.bufferedAmount>65536))return;
   if(isHost())mpSend({t:'state',p:packPlayerState(),ens,drps:drps.map(serDrp),fbs,bmbs,lmps,blts,gTime,cleared,bossDoor,bossRevealed,burnB:Array.from(burnB.values())});
   else if(isGuest())mpSend({t:'p_state',p:packPlayerState()});
 }
@@ -906,13 +899,13 @@ const chatBox=document.getElementById('chatBox'),chatIn=document.getElementById(
 function openChat(){if(!mpActive()||ui!=='none'||paused)return;ui='chat';clrKeys();mDn=rDn=0;chatIn.value='';chatBox.style.display='flex';setTimeout(()=>chatIn.focus(),0);sfx('open');}
 function closeChat(){if(chatBox)chatBox.style.display='none';if(ui==='chat')ui='none';cv.focus();}
 chatIn.addEventListener('keydown',e=>{e.stopPropagation();if(e.isComposing||e.keyCode===229)return;if(e.key==='Escape'){e.preventDefault();closeChat();sfx('ui');}else if(e.key==='Enter'){e.preventDefault();const tx=chatIn.value.trim();closeChat();if(tx){P.chat={text:tx,tm:5.5,mx:5.5};mpSend({t:'chat',text:tx});sfx('ui');}}});
-function tglPause(){closeChat();if(paused){paused=0;ui='none';MP.mode='menu';}else if(ui==='none'){paused=1;ui='pause';MP.mode='menu';clrKeys();mDn=rDn=0;}sfx('ui');}
+function tglPause(){closeChat();if(paused){if(MP.busy)mpCleanup();paused=0;ui='none';MP.mode='menu';}else if(ui==='none'){paused=1;ui='pause';MP.mode='menu';clrKeys();mDn=rDn=0;}sfx('ui');}
 const setVolM=()=>{vol=clp((mx-VBAR.x)/VBAR.w,0,1);appVol();};
 function pauseKey(e){
   if(MP.mode==='join'){
     if(e.ctrlKey||e.metaKey||e.altKey)return;
     e.preventDefault();
-    if(e.code==='Escape'){MP.mode='menu';MP.status='';MP.err=0;sfx('ui');}
+    if(e.code==='Escape'){if(MP.busy)mpCleanup();MP.mode='menu';MP.status='';MP.err=0;sfx('ui');}
     else if(e.code==='Enter'){if(!e.repeat&&!MP.busy)mpJoin(MP.inCode);}
     else if(e.code==='Backspace'){if(MP.inCode.length){MP.inCode=MP.inCode.slice(0,-1);sfx('key');}}
     else if(e.key&&/^[a-zA-Z0-9]$/.test(e.key)&&MP.inCode.length<8){MP.inCode+=e.key.toUpperCase();sfx('key');}
@@ -931,7 +924,7 @@ function clkPause(){
   else if(b.act==='join_open'){MP.mode='join';MP.inCode='';MP.status='';MP.err=0;sfx('open');}
   else if(b.act==='join_go'){if(!MP.busy)mpJoin(MP.inCode);}
   else if(b.act==='join_back'){if(MP.busy){mpCleanup();MP.role='none';}MP.mode='menu';MP.status='';MP.err=0;sfx('ui');}
-  else if(b.act==='copy'){navigator.clipboard?.writeText?.(MP.code).then(()=>say('パスワードをコピーしました')).catch(()=>say(`パスワード: ${MP.code}`));sfx('ui');}
+  else if(b.act==='copy'){if(navigator.clipboard?.writeText)navigator.clipboard.writeText(MP.code).then(()=>say('コードをコピーしました')).catch(()=>say('コード: '+MP.code));else say('コード: '+MP.code);sfx('ui');}
   else if(b.act==='leave'){mpLeave();}
   else if(b.act==='res'){setResMode(b.val);}
   else if(b.act==='save'){saveGame(0);}
