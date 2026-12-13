@@ -2209,23 +2209,33 @@ function worldFill(x,y,w,h,color){
   const r=Math.round((x+w-cOx)*resScale)/resScale+cOx,b=Math.round((y+h-cOy)*resScale)/resScale+cOy;
   if(r>l&&b>t)X.fillRect(l,t,r-l,b-t);
 }
-// Outdoor sky is one continuous background, not a grid of individually shaded tiles.
-// Stop at the original surface band so deep excavations keep the underground lighting.
-const surfaceSkyTops=new Int16Array(W);
+// A column is outdoors until its first actual terrain block, including excavated surface hollows.
+const surfaceSkyTops=new Int32Array(W);
 function refreshSurfaceSky(){
-  for(let x=0;x<W;x++){
-    const limit=min(H,max(GY+1,surfY[x]||GY));
-    let y=0;while(y<limit&&!ter[x][y])y++;
-    surfaceSkyTops[x]=y;
-  }
+  for(let x=0;x<W;x++)surfaceSkyTops[x]=sunTop(x);
 }
-function isSurfaceSky(x,y){return y<surfaceSkyTops[x];}
-function clearSurfaceSky(x0,x1){
-  D.globalCompositeOperation='destination-out';D.globalAlpha=1;D.fillStyle='#000';
-  // Clear the complete exposed sky silhouette in contiguous spans. No alpha seams.
-  rowRuns(x0,x1,x=>max(0,surfaceSkyTops[x]*CH-cOy),(a,b,bottom)=>{
-    pixelRect(D,darkScale,a*CW-cOx,0,(b-a)*CW,min(GH,bottom));
-  });
+function isSurfaceSky(x,y){return x>=0&&x<W&&y<surfaceSkyTops[x];}
+// One connected silhouette, rather than a collection of adjacent rectangles.
+// Coordinates are screen-space; the same boundary is used by sky and lighting.
+function surfacePath(ctx,x0,x1,below,scale){
+  const snap=v=>Math.round(v*scale)/scale;
+  const top=x=>clp(snap(surfaceSkyTops[x]*CH-cOy),0,GH);
+  const edge=below?GH:0;
+  const left=snap(x0*CW-cOx),right=snap((x1+1)*CW-cOx);
+  ctx.beginPath();ctx.moveTo(left,edge);ctx.lineTo(left,top(x0));
+  let last=top(x0);
+  for(let x=x0+1;x<=x1;x++){
+    const next=top(x);if(next===last)continue;
+    const px=snap(x*CW-cOx);ctx.lineTo(px,last);ctx.lineTo(px,next);last=next;
+  }
+  ctx.lineTo(right,last);ctx.lineTo(right,edge);ctx.closePath();
+}
+function paintSurfaceSky(x0,x1,gradient){
+  X.save();
+  X.translate(cOx,cOy);
+  surfacePath(X,x0,x1,false,resScale);
+  X.fillStyle=gradient;X.fill();
+  X.restore();
 }
 function drwWorld(nw){
   refreshSurfaceSky();
@@ -2233,12 +2243,13 @@ function drwWorld(nw){
   for(let y=max(GY,vy0);y<=vy1;y++)worldFill(vx0*CW,y*CH,spW,CH,gndBg(y));
   const br=getBossRm();if(br&&br.x1>=vx0&&br.x0<=vx1&&br.y1>=vy0&&br.y0<=vy1)drwBossBg(br,nw);
   for(let y=max(GY,vy0);y<=vy1;y++)for(let x=vx0;x<=vx1;x++)if(sco[x]?.[y]){const bx=x*CW,by=y*CH;fr(bx,by,CW,CH,'#1b1514');if(!ter[x][y]&&isSol(x,y+1)){fr(bx,by+CH-5,CW,5,'#2d201d');if((x*7+y*13)%3===0)fr(bx+4,by+CH-3,6,2,'rgba(255,95,30,.55)');}}
-  const sky=skyCol(),st=skySt(gHour()),gy1=GY*CH,g=X.createLinearGradient(0,gy1-10*CH,0,gy1);g.addColorStop(0,rgbS(st[0]));g.addColorStop(.5,rgbS(st[1]));g.addColorStop(1,rgbS(st[2]));worldFill(vx0*CW,bgT,spW,gy1-bgT,g);
+  const sky=skyCol(),st=skySt(gHour()),gy1=GY*CH,g=X.createLinearGradient(0,gy1-10*CH,0,gy1);g.addColorStop(0,rgbS(st[0]));g.addColorStop(.5,rgbS(st[1]));g.addColorStop(1,rgbS(st[2]));
   brnC.clear();
-  for(let x=max(1,vx0);x<=min(W-2,vx1);x++){let bA=0;for(let y=max(GY,vy0);y<=vy1;y++){const b=til[x][y]===' '&&((ter[x-1][y]&&ter[x+1][y])||bA);if(b){const bx=x*CW,by=y*CH;fr(bx,by,CW,CH,gndBg(y));if(isSol(x,y-1))fr(bx,by,CW,2,'rgba(0,0,0,.13)');if(isSol(x,y+1))fr(bx,by+CH-1,CW,1,'rgba(0,0,0,.08)');if(isSol(x-1,y))fr(bx,by,2,CH,'rgba(0,0,0,.1)');if(isSol(x+1,y))fr(bx+CW-2,by,2,CH,'rgba(0,0,0,.1)');brnC.add(y*W+x);}bA=b;}}
+  for(let x=max(1,vx0);x<=min(W-2,vx1);x++){let bA=0;for(let y=max(GY,vy0);y<=vy1;y++){const b=!isSurfaceSky(x,y)&&til[x][y]===' '&&((ter[x-1][y]&&ter[x+1][y])||bA);if(b){const bx=x*CW,by=y*CH;fr(bx,by,CW,CH,gndBg(y));if(isSol(x,y-1))fr(bx,by,CW,2,'rgba(0,0,0,.13)');if(isSol(x,y+1))fr(bx,by+CH-1,CW,1,'rgba(0,0,0,.08)');if(isSol(x-1,y))fr(bx,by,2,CH,'rgba(0,0,0,.1)');if(isSol(x+1,y))fr(bx+CW-2,by,2,CH,'rgba(0,0,0,.1)');brnC.add(y*W+x);}bA=b;}}
   for(let y=max(GY,vy0);y<=vy1;y++){
-    rowRuns(vx0,vx1,x=>isSurfaceSky(x,y)||(til[x][y]===' '&&!objg[x][y]?.sol&&!brnC.has(y*W+x)&&cSunL(x,y)>0)?1:0,(a,b)=>worldFill(a*CW,y*CH,(b-a)*CW,CH,sky));
+    rowRuns(vx0,vx1,x=>!isSurfaceSky(x,y)&&til[x][y]===' '&&!objg[x][y]?.sol&&!brnC.has(y*W+x)&&cSunL(x,y)>0?1:0,(a,b)=>worldFill(a*CW,y*CH,(b-a)*CW,CH,sky));
   }
+  paintSurfaceSky(vx0,vx1,g);
   drawSolidChunks(vx0,vx1,vy0,vy1);
   for(let y=vy0;y<=vy1;y++)for(let x=vx0;x<=vx1;x++){
     if(objg[x][y]&&til[x][y]===' ')drwObj(objg[x][y]);
@@ -2484,11 +2495,11 @@ function drwDark(nw){
   D.globalAlpha=1;
   const carveRm=(rid,rc)=>{if(rc>.005&&rid>0&&rooms[rid-1]){const r=rooms[rid-1];if(r.kind==='boss'&&!bossRevealed)return;D.fillStyle='#000';D.globalAlpha=rc;for(let y=r.y0;y<=r.y1;y++)for(let x=r.x0;x<=r.x1;x++)if(rmAt[x][y]===r.id&&!ter[x][y])pixelRect(D,darkScale,x*CW-cOx,y*CH-cOy,CW,CH);D.globalAlpha=1;}};
   carveRm(rAmbId,rAmbC);if(hasRem()&&R.rAmbId!==rAmbId)carveRm(R.rAmbId,R.rAmbC||0);
-  clearSurfaceSky(cx0,cx1);
   const br=getBossRm(),sealBoss=br&&!bossRevealed;
   if(sealBoss){D.globalCompositeOperation='source-over';D.globalAlpha=1;D.fillStyle='#000';D.fillRect(br.x0*CW-cOx,br.y0*CH-cOy,(br.x1-br.x0+1)*CW,(br.y1-br.y0+1)*CH);}else if(br&&bossRevealed){D.globalAlpha=1;D.fillStyle='#000';D.fillRect((br.x0-1)*CW-cOx,(br.y0-1)*CH-cOy,(br.x1-br.x0+3)*CW,(br.y1-br.y0+3)*CH);}
+  X.save();surfacePath(X,cx0,cx1,true,resScale);X.clip();
   X.drawImage(dark,0,0,CVW,GH);
-  X.save();X.globalCompositeOperation='screen';const tn=sunTint();
+  X.globalCompositeOperation='screen';const tn=sunTint();
   for(const[tx,ty,ta,isB]of sTn)if(ta>=.004){X.fillStyle=`rgba(${isB?STINT:tn},${ta})`;pixelRect(X,resScale,tx,ty,CW,CH);}
   const glw=(sx,sy,rd,a)=>{const rx=rd*CW,ry=rd*CH;if(rx<=0||sx+rx<0||sy+ry<0||sx-rx>CVW||sy-ry>GH)return;if(!glowMask){glowMask=document.createElement('canvas');glowMask.width=glowMask.height=128;const c=glowMask.getContext('2d'),g=c.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,'rgb('+LTINT+')');g.addColorStop(1,'rgba('+LTINT+',0)');c.fillStyle=g;c.fillRect(0,0,128,128);}X.globalAlpha=a;X.drawImage(glowMask,sx-rx,sy-ry,rx*2,ry*2);X.globalAlpha=1;};
   glw(px,py,ltR,.14*(1-.8*sF));if(hasRem())glw(rx,ry,R.ltR||DR,.14*(1-.8*sF));for(const l of lmps)glw(l.x*CW-cOx,l.y*CH-cOy,LR,.12);
