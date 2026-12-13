@@ -257,7 +257,7 @@ const TM={
   sheild:{c:'#3b9eff',hlp:'sheild: 右クリックで展開しSPを付与(青ゲージ) / [Q] しまう'},
 };
 Object.assign(TM,{
- drill:{c:'#e4b76e',dur:36,ic:'⛏',hlp:'drill: 高速採掘・低耐久'},spear:{c:'#9bd5e6',dur:80,ic:'↗',hlp:'spear: 低威力・長射程'},
+ drill:{c:'#e4b76e',dur:36,ic:'≋',hlp:'drill: 高速採掘・低耐久'},spear:{c:'#9bd5e6',dur:80,ic:'↗',hlp:'spear: 低威力・長射程'},
  door:{c:'#dcb481',ic:'▥',hlp:'door: 設置 / Fで開閉'},elevator:{c:'#80bde7',ic:'↕',hlp:'elevator: 同じ列に2基設置 / batteryで充電 / Fで移動'},
  bed:{c:'#f6a4b2',ic:'▰',hlp:'bed: 設置してFで復活地点登録'},repair:{c:'#a9df9c',ic:'+',hlp:'repair: 右クリックで修理対象選択（3回）'},
  beakon:{c:'#fbd76b',ic:'◇',hlp:'beakon: 設置すると地図に記録'},portal:{c:'#caa0ff',ic:'◉',hlp:'portal: beakonへ移動（消費）'},
@@ -369,7 +369,7 @@ function packPlayerState(){
   const t=hTool();
   return{
     x:P.x,y:P.y,vx:P.vx,vy:P.vy,hp:P.hp,sp:P.sp,maxSp:P.maxSp,god:P.god,inv:P.inv,stn:P.stn,brn:P.brn,
-    mwx,mwy,tl:t?{text:t.text,q:t.q||0,m:t.m||1}:null,swg:P.swg,muz:P.muz,
+    mwx,mwy,tl:t?{text:t.text,q:t.q||0,m:t.m||1,element:elem(t)}:null,swg:P.swg,muz:P.muz,
     digC:digC?[digC[0],digC[1]]:null,digP:digC?digP/max(.05,digTm(digC)):0,
     ltR,aeX,aeY,sVis,skyH,surf,rAmbId,rAmbC,role:MP.role
   };
@@ -441,7 +441,7 @@ function mpTileChg(cells){if(cells.length)invalidateLight(cells);if(!isHost()||!
 function mpSyncObjs(){invalidateLight();if(!isHost()||!MP.connected)return;mpSend({t:'obj_all',objs:objs.map(serObj)});}
 function mpReqDepth(y){const ty=cil(y/BAND)*BAND;if(ty<=MP.reqH)return;MP.reqH=ty;mpSend({t:'need_depth',y:ty});}
 function mpCleanup(delayClose=0){
-  utilityPending=null;hookAnchor=null;liftRide=null;utility=null;
+  utilityPending=null;hookAnchor=null;liftRide=null;utility=null;localWeaponFX=remoteWeaponFX=null;nextSwingVisual=0;
   MP.epoch++;MP.bcRemote=null;MP.ready=false;
   if(MP.initTm){clearTimeout(MP.initTm);MP.initTm=null;}
   if(MP.joinTm){clearTimeout(MP.joinTm);MP.joinTm=null;}
@@ -611,6 +611,7 @@ function mpHandleMsg(m){
   if(!m||!m.t)return;
   MP.lastRx=nowMs();
   if(m.t==='ping')return;
+  if(m.t==='weapon_fx'){if(hasRem())remoteWeaponFX=makeWeaponFX(m.kind,m.angle,m.element);return;}
   if(m.t==='chat'){if(R&&typeof m.text==='string'){const tx=m.text.trim().slice(0,40);if(tx)R.chat={text:tx,tm:5.5,mx:5.5};}return;}
   if(m.t==='room_close'){if(isGuest())mpLeave(0,'ホストがルームを終了しました。自分のワールドに戻ります');return;}
   if(m.t==='leave'){if(isHost()){mpResetGuest('ゲストが退出しました（再待機中...）');say('ゲストが退出しました');sfx('ui');}return;}
@@ -844,7 +845,7 @@ function applySaveData(d){
   MP.drpSeq=d.drpSeq||1;
   if(d.etTm)for(const k in d.etTm)if(ET[k])ET[k].tm=d.etTm[k];
   if(typeof d.vol==='number'){vol=clp(d.vol,0,1);muted=d.muted?1:0;appVol();}
-  digP=0;digC=null;edit=null;cObj=null;actMap=null;cInit=0;hookAnchor=null;liftRide=null;invalidateLight();
+  digP=0;digC=null;edit=null;cObj=null;actMap=null;cInit=0;hookAnchor=null;liftRide=null;localWeaponFX=remoteWeaponFX=null;nextSwingVisual=0;invalidateLight();
   return 1;
 }
 function saveGame(silent=0){
@@ -1276,7 +1277,7 @@ function hurtP(d,fx,frc){
     const[dx,dy]=ctr(P);let drpN=0;
     for(const k in inv){const n=inv[k]||0;if(n>0){drpN+=n;for(let i=0;i<n;i++){const ox=dx+(rnd()-.5)*.6;if(isGuest())mpSend({t:'drop_back',d:{k:'let',key:k,ttl:300},x:ox,y:dy});else drps.push(mkDrp(ox,dy,{k:'let',key:k,ttl:300}));}inv[k]=0;}}
     for(let i=0;i<tls.length;i++)tls[i]=null;held=-1;lHeld=0;
-    const rp=respawnPoint(),ry=rp.y;hookAnchor=null;liftRide=null;
+    const rp=respawnPoint(),ry=rp.y;hookAnchor=null;liftRide=null;localWeaponFX=null;nextSwingVisual=0;
     Object.assign(P,{hp:MHP,sp:0,maxSp:0,x:rp.x,y:ry,vx0:rp.x,vy0:ry,sm:0,sdCd:0,vx:0,vy:0,stn:0,sImm:0,brn:0,fcT:0,inv:2,fallTop:null});
     cInit=0;
     say(drpN>0?`やられた! 復活地点で復活します(ツール消失・文字${drpN}個ドロップ・5分で消失・◎保持)`:'やられた! 復活地点で復活します(ツール消失・◎保持)');
@@ -1800,12 +1801,32 @@ const updMaps=()=>{const n=nowMs();if(n-mapScanAt<100)return;mapScanAt=n;for(con
 function openMap(t){if(!t.mInit){const[cx,cy]=pCell();Object.assign(t,{mInit:1,mCx:cx,mCy:cy,mSz:M.round(60*(t.m||1))});t.mDat=new Uint8Array(t.mSz*t.mSz);ensDepth(t.mCy+cil(t.mSz/2)+2);recMap(t);say(`地図の記録を開始しました (${t.mSz}×${t.mSz})`);}expandMap(t);actMap=t;ui='map';sfx('open');clrKeys();}
 function mapKey(e){if(['Escape','KeyM','Enter','Space'].includes(e.code)){e.preventDefault();if(!e.repeat){ui='none';actMap=null;sfx('ui');}}}
 function applyFire(e,element){if(element==='fire'&&!e.fi&&e.hp>0){e.brn=max(e.brn||0,3);e.brnT=1;}}
+// Presentation-only weapon animation. A shot/swing keeps its original aim, even if the cursor moves.
+const WEAPON_MOTION={sword:.28,spear:.26,gun:.20};
+let localWeaponFX=null,remoteWeaponFX=null,nextSwingVisual=0;
+function makeWeaponFX(kind,angle,element,t=nowMs()){
+  if(!Object.hasOwn(WEAPON_MOTION,kind)||!Number.isFinite(angle))return null;
+  return {kind,angle,element:RUNES.some(r=>r.k===element)?element:null,start:t};
+}
+function weaponMotion(fx,t=nowMs()){
+  if(!fx)return null;
+  const duration=WEAPON_MOTION[fx.kind],p=(t-fx.start)/(duration*1000);
+  return p>=0&&p<1?{...fx,p}:null;
+}
+function playWeaponFX(t,angle){
+  if(!t)return;
+  const fx=makeWeaponFX(t.text,angle??M.atan2(mwy-(P.y+P.h/2)*CH,mwx-(P.x+P.w/2)*CW),elem(t));
+  if(!fx)return;
+  localWeaponFX=fx;nextSwingVisual=nowMs()+350;
+  if(mpActive())mpSend({t:'weapon_fx',kind:fx.kind,angle:fx.angle,element:fx.element});
+}
+function fxColor(fx,fallback){return RUNES.find(r=>r.k===fx?.element)?.c||fallback;}
 function fireGun(){
   const cx=(P.x+P.w/2)*CW,cy=(P.y+P.h/2)*CH;let dx=mwx-cx,dy=mwy-cy;const d=hyp(dx,dy)||1;dx/=d;dy/=d;const md=12+gMet().len;
   const bx=(cx+dx*md)/CW,by=(cy+dy*md)/CH,vx=dx*BSP/CW,vy=dy*BSP/CH,dm=max(1,M.round(P.atk*hTool().m))+(elem(hTool())==='thunder'?1:0),element=elem(hTool());
   if(isGuest())mpSend({t:'gun',x:bx,y:by,vx,vy,dm,element});
   else blts.push({x:bx,y:by,vx,vy,lf:1.5,dm,element,owner:'host'});
-  useTl(hTool());P.gCd=GCD/(element==='wind'?1.25:1);P.muz=.08;sfx('shot');
+  playWeaponFX(hTool(),M.atan2(dy,dx));useTl(hTool());P.gCd=GCD/(element==='wind'?1.25:1);P.muz=.08;sfx('shot');
 }
 function updBlts(dt){
   for(let i=blts.length-1;i>=0;i--){
@@ -2061,16 +2082,17 @@ function update(dt){
     const foe=enInRch(),rm=remInRch();
     const hitRem=rm&&(!foe||rm.d<hyp((foe.x+foe.w/2-(P.x+P.w/2))*CW,(foe.y+foe.h/2-(P.y+P.h/2))*CH));
     if(hitRem){
-      if(P.aCd<=0){hurtRem(pAtk(),P.x+P.w/2,0,elem(tl)==='fire'?{brn:3}:{});P.aCd=.35;if(melee(tl)){P.swg=.18;sfx('slash');useTl(tl);}}
+      if(P.aCd<=0){hurtRem(pAtk(),P.x+P.w/2,0,elem(tl)==='fire'?{brn:3}:{});P.aCd=.35;if(melee(tl)){P.swg=.18;playWeaponFX(tl);sfx('slash');useTl(tl);}}
       digP=0;digC=null;
     }else if(foe){
       if(P.aCd<=0){
         if(isGuest()){mpSend({t:'hit_en',id:foe.id,dmg:pAtk(),fx:P.x+P.w/2,element:elem(tl)});sfx('hit');}
         else{dmgEn(foe,pAtk(),P.x+P.w/2);applyFire(foe,elem(tl));}
-        P.aCd=.35;if(melee(tl)){P.swg=.18;sfx('slash');useTl(tl);}
+        P.aCd=.35;if(melee(tl)){P.swg=.18;playWeaponFX(tl);sfx('slash');useTl(tl);}
       }
       digP=0;digC=null;
     }else{
+      if(melee(tl)&&nowMs()>=nextSwingVisual){playWeaponFX(tl);sfx('slash');}
       const a=aimCell();
       if(a&&(bed[a[0]][a[1]]||bWall[a[0]][a[1]]||isDoorSol(a[0],a[1]))){digP=0;digC=null;if((digT-=dt)<=0){say(bWall[a[0]][a[1]]?'特殊封印壁は壊せない！(BOSSの自爆でのみ破壊可能)':isDoorSol(a[0],a[1])?'巨大な扉は壊せない！':'岩盤は壊せません');sfx('clank');digT=.6;}}
       else{const t=tgtCell();if(t){if(!digC||digC[0]!==t[0]||digC[1]!==t[1]){digC=t;digP=0;chpT=0;}digP+=dt;if((chpT-=dt)<=0){sfx('chip');chpT=.3;}if(digP>=digTm(t)){dig();digP=0;digC=null;}}else{digP=0;digC=null;}}
@@ -2488,7 +2510,7 @@ function drwActors(nw){
   X.restore();X.font=WF;
   for(const b of bmbs){if(!onScreen(b.x,b.y))continue;ft('●',b.x*CW,b.y*CH,flr(nw/150)%2?'#f55':'#fa5');X.save();sf(14);ft(String(cil(b.t)),b.x*CW,b.y*CH-20,'#fff');X.restore();}
   for(const ex of exps){const k=ex.t/ex.mx;X.fillStyle=`rgba(255,140,0,${.55*k})`;X.beginPath();X.arc(ex.x*CW,ex.y*CH,ex.R*(1.1-.3*k),0,PI*2);X.fill();}
-  X.save();sf(28);X.fillStyle='#ffe45c';for(const b of blts)X.fillText('。',b.x*CW+7,b.y*CH-7);
+  X.save();for(const b of blts){if(!onScreen(b.x,b.y))continue;const x=b.x*CW,y=b.y*CH,dx=b.vx*CW,dy=b.vy*CH,d=hyp(dx,dy)||1;X.strokeStyle=fxColor(b,'#ffe45c');X.lineWidth=2;X.globalAlpha=.55;X.beginPath();X.moveTo(x-dx/d*13,y-dy/d*13);X.lineTo(x,y);X.stroke();X.globalAlpha=1;X.fillStyle='#fff3c4';X.fillRect(x-1.5,y-1.5,3,3);}
   for(const p of embs){const a=clp(p.lf/p.mx,0,1);X.fillStyle=p.em?`rgba(255,120,40,${.85*a})`:`rgba(150,140,135,${.55*a})`;X.beginPath();X.arc(p.x*CW,p.y*CH,p.em?2.2:2.6,0,PI*2);X.fill();}
   X.restore();
 }
@@ -2501,16 +2523,8 @@ function drwRemote(nw){
     const ch=R.role==='host'?'▽':'△';
     paintPlayerGlyph(ch,R.god||R.stn>0?'#ffe45c':R.brn>0?'#ff8a3c':'#5ce1ff',px,py,R.vx||0,R.vy||0);
   }
-  const tl=R.tl;
-  if(tl){
-    const a=M.atan2((R.mwy||py)-py,(R.mwx||px+1)-px),ic=TM[tl.text]?.ic;
-    if(tl.text==='sword')drwSwd(px,py,a,R.swg);else if(tl.text==='spear')drwSpear(px,py,a);
-    else if(tl.text==='pick'||tl.text==='drill')drwPck(px,py,a,nw,!!R.digC);
-    else if(tl.text==='light')drwLmp(px,py,a,nw);
-    else if(tl.text==='gun')drwGun(px,py,a,R.muz);
-    else if(ic){X.save();sf(tl.text==='wall'?30:20,'',UF);ft(ic,px+cos(a)*20,py+sin(a)*20,tCol(tl.text));X.restore();}
-    else if(tl.text==='bomb'){X.save();sf(18);ft('●',px+cos(a)*20,py+sin(a)*20,'#f66');X.restore();}
-  }
+  const tl=R.tl,a=M.atan2((R.mwy??py)-py,(R.mwx??px+1)-px);
+  drawHeldTool(tl,px,py,a,nw,weaponMotion(remoteWeaponFX,nw),!!R.digC);
   X.save();
   const lb=R.role==='host'?'HOST':'P2',rSp=R.sp||0,rCap=MHP+(rSp>0?max(R.maxSp||0,rSp):0),hpW=26*clp((R.hp??MHP)/rCap,0,1),spW=rSp>0?26*clp(rSp/rCap,0,1):0;
   sf(11,'bold');X.textAlign='center';X.textBaseline='middle';
@@ -2544,10 +2558,9 @@ function drwPlayer(nw){
     const ch=isGuest()?'△':'▽';
     paintPlayerGlyph(ch,P.god||P.stn>0?'#ffe45c':P.brn>0?'#ff8a3c':'#fff',px,py,P.vx,P.vy);
   }
-  const tl=hTool();if(!tl)return;const a=M.atan2(mwy-py,mwx-px),ic=TM[tl.text]?.ic;
-  if(tl.text==='sword')drwSwd(px,py,a);else if(tl.text==='spear')drwSpear(px,py,a);else if(tl.text==='pick'||tl.text==='drill')drwPck(px,py,a,nw);else if(tl.text==='light')drwLmp(px,py,a,nw);else if(tl.text==='gun')drwGun(px,py,a);
-  else if(ic){X.save();sf(tl.text==='wall'?30:20,'',UF);ft(ic,px+cos(a)*20,py+sin(a)*20,tCol(tl.text));X.restore();}
-  else if(tl.text==='bomb'){X.save();sf(18);ft('●',px+cos(a)*20,py+sin(a)*20,'#f66');X.restore();}
+  const tl=hTool(),a=M.atan2(mwy-py,mwx-px);
+  drawHeldTool(tl,px,py,a,nw,weaponMotion(localWeaponFX,nw),!!(mDn&&digC));
+
 }
 function drwObj(o){
   const cx=o.x*CW+CW/2,cy=o.y*CH+CH/2;X.save();
@@ -2678,11 +2691,79 @@ function drwDark(nw){
 }
 function mGly(ch,f){const k=ch+'|'+f;if(gCch.has(k))return gCch.get(k);X.save();X.font=f;X.textAlign='left';X.textBaseline='alphabetic';const m=X.measureText(ch),l=m.actualBoundingBoxLeft||0,r=m.actualBoundingBoxRight||m.width||16,a=m.actualBoundingBoxAscent||21,d=m.actualBoundingBoxDescent||0;X.restore();const res={cx:(r-l)/2,cy:(d-a)/2,len:a+d};gCch.set(k,res);return res;}
 const tMet=()=>mGly('T',`bold 30px ${MF}`),gMet=()=>mGly('「',`30px ${MF}`);
-function drwSpear(px,py,a){X.save();X.translate(px,py);X.rotate(a);X.strokeStyle='#9bd5e6';X.lineWidth=2;X.beginPath();X.moveTo(8,0);X.lineTo(42,0);X.lineTo(34,-4);X.moveTo(42,0);X.lineTo(34,4);X.stroke();X.restore();}
-function drwSwd(px,py,a,sw=P.swg){const aa=a+(sw>0?sin(sw/.18*PI)*.9-.45:0);X.save();X.translate(px+cos(aa)*16,py+sin(aa)*16);X.rotate(aa-PI/2);sf(30,'bold',UF);X.textAlign='center';X.textBaseline='middle';ft('†',0,2,'#7ef');X.restore();}
+function weaponEase(t){t=clp(t,0,1);return t*t*(3-2*t);}
+function swordPose(p){
+  // Brief wind-up, fast sweep, then return to neutral.
+  if(p<.2)return -.95*weaponEase(p/.2);
+  if(p<.65)return -.95+2.05*weaponEase((p-.2)/.45);
+  return 1.1*(1-weaponEase((p-.65)/.35));
+}
+function spearPose(p){
+  if(p<.20)return -6*weaponEase(p/.20);
+  if(p<.48)return -6+27*weaponEase((p-.20)/.28);
+  return 21*(1-weaponEase((p-.48)/.52));
+}
+function gunPose(p){return 7*(1-weaponEase(p));}
+function drwSwd(px,py,a,fx=null){
+  const p=fx?.p,aa=a+(fx?swordPose(p):0),color=fxColor(fx,'#7ef');
+  X.save();X.translate(px,py);
+  if(fx&&p>=.2&&p<.83){
+    const fade=1-clp((p-.49)/.34,0,1),lo=a+swordPose(max(.2,p-.24)),hi=a+swordPose(min(.65,p));
+    if(hi>lo){X.strokeStyle=color;X.globalAlpha=.24*fade;X.lineWidth=9;X.beginPath();X.arc(0,0,36,lo,hi);X.stroke();
+      X.globalAlpha=.8*fade;X.lineWidth=2;X.beginPath();X.arc(0,0,40,lo,hi);X.stroke();X.globalAlpha=1;}
+  }
+  X.translate(cos(aa)*20,sin(aa)*20);X.rotate(aa-PI/2);sf(32,'bold',UF);X.textAlign='center';X.textBaseline='middle';ft('†',0,2,color);X.restore();
+}
+function drwSpear(px,py,a,fx=null){
+  const ext=fx?spearPose(fx.p):0,color=fxColor(fx,'#9bd5e6');
+  X.save();X.translate(px,py);X.rotate(a);
+  if(fx&&fx.p>.21&&fx.p<.78){
+    X.globalAlpha=.45*(1-clp((fx.p-.48)/.30,0,1));X.strokeStyle=color;X.lineWidth=1.5;
+    for(const y of [-5,5]){X.beginPath();X.moveTo(21,y);X.lineTo(43+max(0,ext),y);X.stroke();}
+    X.globalAlpha=1;
+  }
+  X.translate(ext,0);X.textAlign='left';X.textBaseline='middle';sf(16,'bold');
+  ft('---->',8,0,color);X.restore();
+}
 function drwPck(px,py,a,nw,dg=!!(mDn&&digC)){const g=tMet(),aa=a+(dg?sin(nw/70)*.5:0),d=6+g.len/2;X.save();X.translate(px+cos(aa)*d,py+sin(aa)*d);X.rotate(aa+PI/2);sf(30,'bold');X.textAlign='left';X.textBaseline='alphabetic';ft('T',-g.cx,-g.cy,'#e6c28a');X.restore();}
+const DRILL_FRAMES=['>>>','///','===','\\\\\\','>>>','---'];
+function drillFrame(nw,active){return active?DRILL_FRAMES[flr(nw/42)%DRILL_FRAMES.length]:'>>>';}
+function drwDrill(px,py,a,nw,active=false,t=null){
+  // ASCII motor + spinning bit, never a pickaxe glyph. Only small local effects.
+  const phase=flr(nw/42),pulse=active?sin(nw/18)*1.5:0,color=fxColor(t,'#e4b76e');
+  X.save();X.translate(px,py);X.rotate(a);X.translate(pulse,0);X.textAlign='left';X.textBaseline='middle';
+  sf(14,'bold',MF);ft('[#]',6,0,'#a5b4bd');ft(drillFrame(nw,active),28,0,color);
+  sf(10,'bold',MF);ft('L',10,9,'#8b9da8');
+  if(active){X.globalAlpha=.8;for(let i=0;i<3;i++){const off=(phase+i*3)%7;ft(i%2?'+':'.',49+off*2,(i-1)*6+sin(nw/36+i)*3,color);}X.globalAlpha=1;}
+  X.restore();
+}
 function drwLmp(px,py,a,nw){const x=px+cos(a)*20,y=py+sin(a)*20,fl=lmpFlk(nw,0),f=1+(fl.f-.94)*5,lc=fl.c.map(M.round).join(',');X.save();X.fillStyle=`rgba(${lc},${.25*f})`;X.beginPath();X.arc(x,y,9*f,0,PI*2);X.fill();X.fillStyle=`rgb(${lc})`;X.beginPath();X.arc(x,y,4,0,PI*2);X.fill();X.restore();}
-function drwGun(px,py,a,mz=P.muz){const g=gMet(),d=8+g.len/2;X.save();X.translate(px+cos(a)*d,py+sin(a)*d);X.rotate(a);if(cos(a)<0)X.scale(1,-1);X.transform(0,1,1,0,0,0);sf(30);X.textAlign='left';X.textBaseline='alphabetic';ft('「',-g.cx,-g.cy,'#8cf');X.restore();if(mz>0){X.save();sf(24,'bold');X.textAlign='center';X.textBaseline='middle';ft('*',px+cos(a)*(16+g.len),py+sin(a)*(16+g.len)+5,'#ffe45c');X.restore();}}
+function drwGun(px,py,a,fx=null){
+  const p=fx?.p||0,back=fx?gunPose(p):0,g=gMet(),d=8+g.len/2-back,color=fxColor(fx,'#8cf');
+  X.save();X.translate(px,py);X.rotate(a);X.translate(d,0);if(cos(a)<0)X.scale(1,-1);X.transform(0,1,1,0,0,0);sf(30);X.textAlign='left';X.textBaseline='alphabetic';ft('「',-g.cx,-g.cy,color);X.restore();
+  if(fx){X.save();X.translate(px,py);X.rotate(a);X.textAlign='center';X.textBaseline='middle';
+    if(p<.46){X.globalAlpha=1-p/.46;sf(24,'bold');ft('*',16+g.len-back,0,'#ffe45c');sf(13,'bold');ft('+',25+g.len-back,-5,color);ft('.',25+g.len-back,5,'#fff3b2');}
+    else{X.globalAlpha=.26*(1-(p-.46)/.54);sf(15);ft('~',21+g.len+12*p,-4,'#c8d2d9');}
+    X.restore();
+  }
+}
+function drawHeldTool(t,px,py,a,nw,fx,dig){
+  // Finish a weapon's last animation even if its durability reached zero.
+  if(fx){
+    if(fx.kind==='sword')return drwSwd(px,py,fx.angle,fx);
+    if(fx.kind==='spear')return drwSpear(px,py,fx.angle,fx);
+    if(fx.kind==='gun')return drwGun(px,py,fx.angle,fx);
+  }
+  if(!t)return;
+  if(t.text==='sword')drwSwd(px,py,a);
+  else if(t.text==='spear')drwSpear(px,py,a);
+  else if(t.text==='gun')drwGun(px,py,a);
+  else if(t.text==='pick')drwPck(px,py,a,nw,dig);
+  else if(t.text==='drill')drwDrill(px,py,a,nw,dig,t);
+  else if(t.text==='light')drwLmp(px,py,a,nw);
+  else if(TM[t.text]?.ic){X.save();sf(t.text==='wall'?30:20,'',UF);ft(TM[t.text].ic,px+cos(a)*20,py+sin(a)*20,tCol(t.text));X.restore();}
+  else if(t.text==='bomb'){X.save();sf(18);ft('●',px+cos(a)*20,py+sin(a)*20,'#f66');X.restore();}
+}
 
 //UI
 function drwBox(x,yM,tx,o={}){
