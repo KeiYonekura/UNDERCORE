@@ -150,8 +150,6 @@ let resMode='auto',resScale=1,darkScale=1,autoCap=1,fps=0,fpsFrames=0,fpsStart=0
 try{const sv=localStorage.getItem('undercore_res_v2');if(sv&&['auto','1','2','3','4'].includes(sv))resMode=sv==='auto'?'auto':+sv;}catch{}
 function calcResScale(){
   if(resMode!=='auto')return resMode;
-  const dpr=window.devicePixelRatio||1,r=cv.getBoundingClientRect();
-  const disp=r.width>0?(r.width*dpr)/CVW:dpr;
   return 1;
 }
 function applyRes(force=0){
@@ -422,7 +420,7 @@ function mpSendWorldInit(){
   mpSend({t:'world_init',H,band:b,surfY,rooms,bossRid,bossDoor,bossRevealed,objs:objs.map(serObj),lmps,ens,drps:drps.map(serDrp),fbs,bmbs,blts,gTime,cleared,clearHide,burnB:Array.from(burnB.values()),p:packPlayerState()});
 }
 function mpSendBand(y0,y1){mpSend({t:'band_add',band:packBand(y0,y1),rooms,bossRid,bossDoor,bossRevealed});}
-function mpTileChg(cells){if(cells.length)invalidateLight();if(!isHost()||!MP.connected||!cells.length)return;mpSend({t:'tile_set',cs:cells.map(([x,y])=>[x,y,ter[x][y]?1:0,til[x][y],rar[x][y]?1:0,sco[x][y]?1:0,bWall[x][y]?1:0])});}
+function mpTileChg(cells){if(cells.length)invalidateLight(cells);if(!isHost()||!MP.connected||!cells.length)return;mpSend({t:'tile_set',cs:cells.map(([x,y])=>[x,y,ter[x][y]?1:0,til[x][y],rar[x][y]?1:0,sco[x][y]?1:0,bWall[x][y]?1:0])});}
 function mpSyncObjs(){invalidateLight();if(!isHost()||!MP.connected)return;mpSend({t:'obj_all',objs:objs.map(serObj)});}
 function mpReqDepth(y){const ty=cil(y/BAND)*BAND;if(ty<=MP.reqH)return;MP.reqH=ty;mpSend({t:'need_depth',y:ty});}
 function mpCleanup(delayClose=0){
@@ -638,7 +636,7 @@ function mpHandleMsg(m){
   }
   if(isGuest()){
     if(m.t==='band_add'){unpackBand(m.band);rooms.length=0;rooms.push(...m.rooms);bossRid=m.bossRid;bossDoor=m.bossDoor||bossDoor;bossRevealed=m.bossRevealed||bossRevealed;MP.reqH=0;return;}
-    if(m.t==='tile_set'){for(const[x,y,tr,tl,ra,sc,bw]of m.cs)if(inB(x,y)){ter[x][y]=tr;til[x][y]=tl;rar[x][y]=ra;sco[x][y]=sc;if(bw!==undefined)bWall[x][y]=bw;}invalidateLight();return;}
+    if(m.t==='tile_set'){for(const[x,y,tr,tl,ra,sc,bw]of m.cs)if(inB(x,y)){ter[x][y]=tr;til[x][y]=tl;rar[x][y]=ra;sco[x][y]=sc;if(bw!==undefined)bWall[x][y]=bw;}invalidateLight(m.cs);return;}
     if(m.t==='obj_all'){
       const prev=cObj?`${cObj.x},${cObj.y}`:null;
       objs=(m.objs||[]).map(desObj);rebuildObjg();
@@ -1747,7 +1745,7 @@ function expl(b){
     if(!ter[x][y]||bed[x][y]||bWall[x][y])continue;
     drpLet(rar[x][y]?til[x][y].toUpperCase():til[x][y],x,y);ter[x][y]=0;til[x][y]=' ';g++;chg.push([x,y]);
   }
-  if(chg.length)invalidateLight();for(const w of blkWalls)dstObj(w,'boom',1);
+  if(chg.length)invalidateLight(chg);for(const w of blkWalls)dstObj(w,'boom',1);
   for(const e of ens)if(hyp((e.x+e.w/2-b.x)*CW,(e.y+e.h/2-b.y)*CH)<=Rd)dmgEn(e,dm,b.x);
   reap();const ex={x:b.x,y:b.y,t:.6,mx:.6,R:Rd};exps.push(ex);sfx('boom');
   if(isHost()&&MP.connected){mpTileChg(chg);mpSend({t:'fx_evt',sfx:'boom',exp:ex});}
@@ -1803,7 +1801,7 @@ const tgtCell=()=>{const t=aimCell();return!t?null:ter[t[0]][t[1]]?((bed[t[0]][t
 function dig(){
   const t=tgtCell();if(!t)return;const[x,y]=t;if(bWall[x][y]||isDoorSol(x,y))return;sfx('dig');
   if(!ter[x][y]){if(isGuest()){mpSend({t:'hit_obj',x,y});return;}return hitObj(objg[x][y]);}
-  if(isGuest()){ter[x][y]=0;til[x][y]=' ';invalidateLight();mpSend({t:'dig',x,y});if(hIs('pick'))useTl(hTool());return;}
+  if(isGuest()){ter[x][y]=0;til[x][y]=' ';invalidateLight([[x,y]]);mpSend({t:'dig',x,y});if(hIs('pick'))useTl(hTool());return;}
   const k=rar[x][y]?til[x][y].toUpperCase():til[x][y];if(addLet(k,1)<1){drpLet(k,x,y);say(`「${k}」は 16 個で満杯です(足元に落ちました)`);}
   ter[x][y]=0;til[x][y]=' ';mpTileChg([[x,y]]);if(hIs('pick'))useTl(hTool());
 }
@@ -2153,23 +2151,9 @@ function drwBossBg(br,nw){
   }
   X.restore();X.font=WF;
 }
-// Cache terrain glyphs in a shared atlas; avoid hundreds of font draws every frame.
-let glyphAtlas=null,glyphAtlasCtx=null,glyphAtlasScale=0,glyphSlots=new Map();
-const GLYPH_W=32,GLYPH_H=40,GLYPH_COLS=16,GLYPH_ROWS=16;
-function tileGlyph(ch,x,y,color){
-  const scale=min(2,max(1,Math.ceil(resScale)));
-  if(!glyphAtlas||glyphAtlasScale!==scale){
-    glyphAtlas=document.createElement('canvas');glyphAtlas.width=GLYPH_W*GLYPH_COLS*scale;glyphAtlas.height=GLYPH_H*GLYPH_ROWS*scale;
-    glyphAtlasCtx=glyphAtlas.getContext('2d');glyphAtlasCtx.setTransform(scale,0,0,scale,0,0);glyphAtlasCtx.font=WF;glyphAtlasCtx.textAlign='center';glyphAtlasCtx.textBaseline='middle';glyphAtlasScale=scale;glyphSlots.clear();
-  }
-  const key=ch+'|'+color;let slot=glyphSlots.get(key);
-  if(slot===undefined){slot=glyphSlots.size;if(slot>=GLYPH_COLS*GLYPH_ROWS){ft(ch,x,y,color);return;}glyphSlots.set(key,slot);const sx=slot%GLYPH_COLS*GLYPH_W,sy=flr(slot/GLYPH_COLS)*GLYPH_H;glyphAtlasCtx.fillStyle=color;glyphAtlasCtx.fillText(ch,sx+GLYPH_W/2,sy+GLYPH_H/2);}
-  const sx=slot%GLYPH_COLS*GLYPH_W,sy=flr(slot/GLYPH_COLS)*GLYPH_H;
-  X.drawImage(glyphAtlas,(sx+(GLYPH_W-CW)/2)*scale,(sy+(GLYPH_H-CH)/2)*scale,CW*scale,CH*scale,x-CW/2,y-CH/2,CW,CH);
-}
 // Cache small solid terrain regions at native resolution. Rebuild only when geometry changes.
 const TERRAIN_CHUNK=8,TERRAIN_LIMIT=96,terrainChunks=new Map();
-function invalidateTerrain(){terrainChunks.clear();}
+function invalidateTerrain(cells){if(!cells){terrainChunks.clear();return;}for(const[x,y]of cells){for(const[dx,dy]of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]){const cx=flr((x+dx)/TERRAIN_CHUNK),cy=flr((y+dy)/TERRAIN_CHUNK);if(cx>=0&&cy>=0)terrainChunks.delete(cy*W+cx);}}}
 function getTerrainChunk(cx,cy){
   const key=cy*W+cx,old=terrainChunks.get(key);
   if(old){terrainChunks.delete(key);terrainChunks.set(key,old);return old;}
@@ -2374,7 +2358,7 @@ const SRX=W*.65,SRY=32,SRN=70;let sunN={x:W/2,y:GY-SRY,m:0};
 const sCch=new Map(),fCch=new Map(),bCch=new Map(),brnC=new Set();
 let lightNow=0,lightTime=NaN,lightDoor='',losKey='';
 const losCache=new Map();
-function invalidateLight(){sCch.clear();fCch.clear();bCch.clear();losCache.clear();losKey='';invalidateTerrain();}
+function invalidateLight(cells){sCch.clear();fCch.clear();bCch.clear();losCache.clear();losKey='';invalidateTerrain(cells);}
 // Stagger sunlight expiry across cells so an entire screen is not recalculated at once.
 const lightExpiry=k=>lightNow+700+((k*137)%401);
 const sunLOSAt=(ox,oy,tx,ty)=>rayClr(ox,oy,tx+.5,ty+.5,5,1,(cx,cy)=>(cx!==tx||cy!==ty)&&cy>=0&&cx>=0&&cx<W&&(cy>=H||ter[cx][cy]));
