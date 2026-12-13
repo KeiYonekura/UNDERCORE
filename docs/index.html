@@ -110,6 +110,7 @@ kbd{background:#16241d;border:1px solid #4a8564;border-bottom-width:2px;border-r
         <button id=contBtn type=button style="display:none;background:linear-gradient(180deg,#1f4d66 0%,#123142 100%);color:#5ce1ff;border:2px solid #5ce1ff;border-radius:8px;padding:12px 28px;font-family:inherit;font-size:17px;font-weight:bold;cursor:pointer;letter-spacing:1px;box-shadow:0 0 18px rgba(92,225,255,.25)">▶ つづきから</button>
         <button id=startBtn type=button>▶ ゲームスタート (Enter / Space)</button>
       </div>
+      <div style="font-size:13px;color:#9ac4a8;margin:12px auto;max-width:650px">新ツール：E で作成、因子が必要な上位ツールあり。door / bed / elevator は設置して F、battery は elevator に右クリック、repair / portal / hook は装備して右クリック。beakon は地図に記録。元素は作成画面で選択できます。</div>
       <div id=introHint class=intro-hint>ボタンを押すか Enter / Space キーで開始します</div>
     </div>
   </div>
@@ -269,6 +270,7 @@ const PLAC=new Set(['wall','ladder','chest','craft','door','elevator','bed','bea
 const factorNeed=w=>FACTOR_COST[w]||'';
 const missingFactors=w=>[...factorNeed(w)].filter(k=>!facs.some(f=>f.tp===k));
 const elem=t=>ELEMENT_TOOLS.has(t?.text)?t.element:null;
+const miningBoost=t=>({fire:1.1,wind:1.25,thunder:1.15}[elem(t)]||1);
 const melee=t=>t?.text==='sword'||t?.text==='spear';
 const hTool=()=>held>=0?tls[held]:null,hIs=k=>hTool()?.text===k,isPlac=t=>!!t&&PLAC.has(t.text),isCont=t=>t==='chest'||t==='craft',tCol=n=>TM[n]?.c||'#6aa8ff';
 function mkTool(text,rr=[]){
@@ -282,7 +284,7 @@ function giveTl(t){const i=tls.findIndex(x=>!x);if(i<0)return 0;tls[i]=t;return 
 const addLet=(k,n)=>{const a=min(n,CAP-inv[k]);inv[k]+=a;return a;};
 const DGS=[[0,1],[18,1],[32,1.15],[48,1.35],[62,1.55],[80,1.75]];
 function soilM(y){const d=max(0,y-GY);for(let i=1;i<DGS.length;i++){const[d0,m0]=DGS[i-1],[d1,m1]=DGS[i];if(d<=d1)return m0+(m1-m0)*((d-d0)/(d1-d0));}return 1.75+min(.25,(d-80)/200);}
-const bDigT=()=>{const t=hTool();if(!t&&P.god)return .04;return t?.text==='drill'?.38/t.m/(elem(t)==='wind'?1.25:elem(t)==='thunder'?1.15:1):t?.text==='pick'?DGP/t.m/(elem(t)==='wind'?1.25:elem(t)==='thunder'?1.15:1):DGH;},digTm=c=>{const t=hTool();if(!t&&P.god)return .04;const b=bDigT(),cl=c||tgtCell();return cl&&ter[cl[0]]?.[cl[1]]?b*soilM(cl[1]):b;};
+const bDigT=()=>{const t=hTool();if(!t&&P.god)return .04;return t?.text==='drill'?.38/t.m/miningBoost(t):t?.text==='pick'?DGP/t.m/miningBoost(t):DGH;},digTm=c=>{const t=hTool();if(!t&&P.god)return .04;const b=bDigT(),cl=c||tgtCell();return cl&&ter[cl[0]]?.[cl[1]]?b*soilM(cl[1]):b;};
 const pAtk=()=>{const t=hTool();return (t?.text==='sword'?max(2,M.round(2*t.m)):t?.text==='spear'?1:P.atk)+(melee(t)&&elem(t)==='thunder'?1:0);},pRch=()=>{const t=hTool();return RPX*(t?.text==='spear'?2.5:t?.text==='sword'?1.45:1)*(melee(t)&&elem(t)==='wind'?1.2:1);};
 const totLet=()=>Object.values(inv).reduce((a,b)=>a+b,0),syncM=()=>{mwx=mx+cOx;mwy=my+cOy;};
 
@@ -439,7 +441,7 @@ function mpTileChg(cells){if(cells.length)invalidateLight(cells);if(!isHost()||!
 function mpSyncObjs(){invalidateLight();if(!isHost()||!MP.connected)return;mpSend({t:'obj_all',objs:objs.map(serObj)});}
 function mpReqDepth(y){const ty=cil(y/BAND)*BAND;if(ty<=MP.reqH)return;MP.reqH=ty;mpSend({t:'need_depth',y:ty});}
 function mpCleanup(delayClose=0){
-  utilityPending=null;hookAnchor=null;liftRide=null;
+  utilityPending=null;hookAnchor=null;liftRide=null;utility=null;
   MP.epoch++;MP.bcRemote=null;MP.ready=false;
   if(MP.initTm){clearTimeout(MP.initTm);MP.initTm=null;}
   if(MP.joinTm){clearTimeout(MP.joinTm);MP.joinTm=null;}
@@ -594,7 +596,7 @@ function mpLeave(silent=0,reason=''){
   if(was==='host')mpSend({t:'room_close'});
   else if(was==='guest')mpSend({t:'leave'});
   mpCleanup(was==='host'||was==='guest'?1:0);
-  MP.role='none';MP.code='';MP.mode='menu';MP.err=0;MP.status='';P.chat=null;closeChat();if(ui==='cont'||ui==='map'){ui='none';cObj=null;actMap=null;}
+  MP.role='none';MP.code='';MP.mode='menu';MP.err=0;MP.status='';P.chat=null;closeChat();if(ui==='cont'||ui==='map'||ui==='utility'){ui='none';cObj=null;actMap=null;utility=null;}
   if(was==='guest'){restoreMyWorld();say(reason||'二人プレイを終了し、自分のワールドに戻りました');}
   else if(was==='host'){say(reason||'二人プレイを終了しました');}
   if(!silent)sfx('ui');
@@ -1208,7 +1210,7 @@ function okEdit(){
   else if(REC.includes(tx)){const miss=missingFactors(tx);if(miss.length){sfx('error');return say('不足因子: '+miss.map(k=>FN[k]).join(' / '));}md=mkTool(tx,rr);}
   else{sfx('error');return say('作成する名前を入力するか、下のレシピをクリックしてください');}
   const sl=tls.findIndex(t=>!t);if(sl<0){say('空きのツール枠がありません(backpack で増やせます)');return sfx('error');}
-  if(edit.element&&ELEMENT_TOOLS.has(tx)){if(!rInv[edit.element])return say('元素が不足しています');md.element=edit.element;}
+  if(edit.element){if(!ELEMENT_TOOLS.has(tx))return say('このツールは属性非対応です。元素の選択を解除してください');if(!rInv[edit.element])return say('元素が不足しています');md.element=edit.element;}
   if(!edit.fac)for(const k of factorNeed(tx))facs.splice(facs.findIndex(f=>f.tp===k),1);
   if(md.element)rInv[md.element]--;
   tls[sl]=md;held=lHeld=sl;edit=null;ui='none';sfx('craft');if(!isGuest())saveGame(1);
@@ -1230,7 +1232,7 @@ function clkEdit(){const b=eBtnR.find(r=>hitR(mx,my,r));if(!b)return;if(b.act===
 const pCell=()=>[flr(P.x+P.w/2),flr(P.y+P.h/2)];
 
 //PHYS
-const isSol=(x,y)=>x<0||x>=W||y>=H?1:y<0?0:!!(ter[x][y]||objg[x][y]?.sol||isDoorSol(x,y)),ladAt=(x,y)=>inB(x,y)&&objg[x][y]?.tp==='ladder';
+const isSol=(x,y)=>x<0||x>=W||y>=H?1:y<0?0:!!(ter[x][y]||objg[x][y]?.sol||isDoorSol(x,y)),ladAt=(x,y)=>inB(x,y)&&['ladder','elevator'].includes(objg[x][y]?.tp);
 function onLad(){const l=flr(P.x+P.w/2);for(let y=flr(P.y+.1),b=flr(P.y+P.h-.1);y<=b;y++)if(ladAt(l,y))return 1;return 0;}
 function colBox(x,y,w,h){for(let ty=flr(y+.001),b=flr(y+h-.001);ty<=b;ty++)for(let tx=flr(x+.001),r=flr(x+w-.001);tx<=r;tx++)if(isSol(tx,ty))return 1;return 0;}
 function movEnt(e,dt){
@@ -1906,7 +1908,7 @@ function runObjectAction(action,o,target,p=P){
    o.sol=o.sol?0:1;mpSyncObjs();return{ok:1,msg:o.sol?'door 閉':'door 開'};
  }
  if(action==='charge'&&o.tp==='elevator'){
-   if((o.charge||0)>=9)return{ok:0,msg:'充電は最大です'};
+   if((o.charge||0)>6)return{ok:0,msg:'充電容量不足（残り6回以下で充電できます）'};
    o.charge=min(9,(o.charge||0)+3);mpSyncObjs();return{ok:1,msg:'battery: 残り '+o.charge+' 回'};
  }
  if(action==='lift'&&o.tp==='elevator'){
@@ -1939,7 +1941,7 @@ function interactUtility(){
 }
 function chargeElevator(){
  const t=hTool(),x=flr(mwx/CW),y=flr(mwy/CH),o=objectAt(x,y,'elevator');
- if(!o)return say('近くの elevator を右クリックしてください');requestUtility('charge',o,null,t);
+ if(!o||distanceTo(P,o)>3.5)return say('近くの elevator を右クリックしてください');requestUtility('charge',o,null,t);
 }
 function utilityItems(){
  if(!utility)return[];
@@ -1977,7 +1979,7 @@ function drawUtility(){
 }
 function toggleHook(){
  if(hookAnchor){hookAnchor=null;return say('hook 解除');}
- const t=hTool(),[px,py]=ctr(P),dx=mwx/CW-px,dy=mwy/CH-py,d=hyp(dx,dy),reach=elem(t)==='wind'?13:10;
+ const t=hTool(),[px,py]=ctr(P),dx=mwx/CW-px,dy=mwy/CH-py,d=hyp(dx,dy),reach=elem(t)==='wind'?13:elem(t)==='thunder'?12:10;
  if(d<.3)return;
  const lim=min(d,reach);
  for(let l=.18;l<=lim+.18;l+=.18){const ax=px+dx/d*min(l,lim),ay=py+dy/d*min(l,lim),x=flr(ax),y=flr(ay);if(inB(x,y)&&isSol(x,y)){hookAnchor={x,y,ax:ax-dx/d*.12,ay:ay-dy/d*.12,t};useTl(t);sfx('equip');return say('hook 接続');}}
@@ -1988,11 +1990,11 @@ function utilityMotion(dt,ctrl){
    const dx=q.x-P.x,dy=q.y-P.y,d=hyp(dx,dy),step=min(d,6*dt);
    if(d<.04){P.x=q.x;P.y=q.y;P.vx=P.vy=0;P.fallTop=null;liftRide=null;return;}
    if(colBox(P.x+dx/d*step,P.y+dy/d*step,P.w,P.h)){liftRide=null;return say('elevator 停止: 障害物');}
-   P.vx=dx/d*6;P.vy=dy/d*6;P.lad=1;P.fallTop=null;return;
+   const speed=min(6,d/max(dt,1e-6));P.vx=dx/d*speed;P.vy=dy/d*speed;P.lad=1;P.fallTop=null;return;
  }
  if(hookAnchor){const a=hookAnchor;if(!ctrl||hTool()!==a.t||!isSol(a.x,a.y)||keys.Space||keys.KeyS){hookAnchor=null;return;}
    const [px,py]=ctr(P),dx=a.ax-px,dy=a.ay-py,d=hyp(dx,dy);
-   if(d<.65){hookAnchor=null;return;}const speed=elem(a.t)==='wind'?14:11;P.vx=dx/d*speed;P.vy=dy/d*speed;P.fallTop=null;
+   if(d<.65){hookAnchor=null;return;}const speed=({wind:14,thunder:13,fire:12.5}[elem(a.t)]||11);P.vx=dx/d*speed;P.vy=dy/d*speed;P.fallTop=null;
  }
 }
 function useRight(){
@@ -2775,10 +2777,11 @@ function drwHud(nw){
   if(hasSp){const spSt=`+${P.sp}`;ft(spSt,txX,GH+16,'#3b9eff');txX+=X.measureText(spSt).width+6;}
   if(P.god){sf(16);const gdSt='[無敵/無重力]';ft(gdSt,txX,GH+16,'#ffe45c');txX+=X.measureText(gdSt).width+8;sf(16,'bold');}
   txX+=10;const atkSt=`ATK ${pAtk()}`;ft(atkSt,txX,GH+16,'#ff9a6a');txX+=X.measureText(atkSt).width+14;sf(16);ft(`深さ ${max(0,flr(P.y+P.h/2)-GY)}`,txX,GH+16,'#8ac');
-  const tl=hTool(),nc=nearCont(),gd=nw<msgU?['#fff',msg]
+  const tl=hTool(),nc=nearCont(),nu=nearUtility(),gd=nw<msgU?['#fff',msg]
     :tl?.text==='howkeye'?['#9ff',`＠ ${eyeInfo()}`]
-    :tl?.text==='map'?[tCol('map'),`map: 右クリックで地図 (${tl.mSz||M.round(30*(tl.m||1))}×${tl.mSz||M.round(30*(tl.m||1))}${tl.mInit?' / 記録中':' / 未開始'}) / [Q] しまう`]
+    :tl?.text==='map'?[tCol('map'),`map: 右クリックで地図 (${tl.mSz||M.round(60*(tl.m||1))}×${tl.mSz||M.round(60*(tl.m||1))}${tl.mInit?' / 記録中':' / 未開始'}) / [Q] しまう`]
     :nearDoor()?(bossDoor.state==='closed'?['#ffe45c','[F] または 扉に触れて 大きなドアを開ける']:['#ff6a6a','大きなドアは内側から固く閉ざされている（退路なし）'])
+    :nu?['#a9cde0',`[F] ${nu.tp}${nu.tp==='elevator'?' / battery 残り '+(nu.charge||0)+'回':''}`]
     :nc?[nc.tp==='chest'?'#fd5':'#c7f',`[F] ${nc.tp} を開く (${nc.it.length}/5)`]
     :nearLt()>=0?['#fd5','[R] 置いた light を拾う']
     :tl&&TM[tl.text]?.hlp?[tCol(tl.text),TM[tl.text].hlp]
@@ -2830,7 +2833,7 @@ function drwEdit(){
   [{x:x0+290,y:y0+48,w:175,h:32,act:'ra',lb:edit?.ra?'文字: アンコモン(緑)':'文字: コモン(白)',st:edit?.ra?'#4dff5e':'#ccc',c:edit?.ra?'#4dff5e':'#fff',fill:edit?.ra?'rgba(30,70,40,.9)':'rgba(35,35,40,.9)'},{x:x0+475,y:y0+48,w:78,h:32,act:'ok',lb:'作成',st:'#ffe45c',c:'#ffe45c',fill:'rgba(65,55,20,.9)'},{x:x0+560,y:y0+48,w:64,h:32,act:'can',lb:'戻る',st:'#999',c:'#ccc'}].forEach(b=>{drwBtn(b.x,b.y,b.w,b.h,b.lb,b);eBtnR.push(b);});
   sf(13);ft('レシピ(クリックで自動入力 / Tab で補完):',x0+16,y0+102,'#9a9');let rx=x0+16,ry=y0+118;
   for(const wd of(edit?.fac?[FW[edit.fac.tp]]:REC)){const cn=canAff(wd),selected=edit?.recipe===wd,bw=wd.length*9+18;if(rx+bw>x0+w-16){rx=x0+16;ry+=32;}const r={x:rx,y:ry,w:bw,h:26,act:'rec',word:wd};drwBtn(r.x,r.y,r.w,r.h,wd,{st:selected?'#ffe45c':cn?tCol(wd):'#835653',c:cn?'#fff':'#dba7a2',lw:selected?2:1,fill:cn?'rgba(30,50,40,.85)':'rgba(42,25,25,.85)'});eBtnR.push(r);rx+=bw+8;}
-  const py=Math.max(y0+222,ry+38);
+  const py=Math.max(y0+222,ry+34);
   fr(x0+16,py,w-32,92,'#101819');sr(x0+16.5,py+.5,w-33,91,'#394e48',1);
   sf(13,'bold');
   if(edit?.recipe){
@@ -2841,9 +2844,9 @@ function drwEdit(){
   }else{ft('レシピをクリックすると必要な文字と不足数を表示します',x0+28,py+25,'#9aaca3');}
   sf(12);const req=factorNeed(edit?.recipe||edit?.tx||'');ft(req?'必要因子: '+[...req].map(k=>FN[k]+' '+facs.filter(f=>f.tp===k).length+'/1').join('   '):'必要因子: なし',x0+28,py+104,req&&missingFactors(edit?.recipe||edit?.tx).length?'#ff9b85':'#ec8');
   const elY=py+126;ft('属性（対応ツール / 元素1個消費）:',x0+16,elY,'#9bd');RUNES.forEach((r,i)=>{const b={x:x0+16+i*145,y:elY+12,w:136,h:26,act:'element',k:r.k};drwBtn(b.x,b.y,b.w,b.h,r.n+' ×'+rInv[r.k],{st:edit?.element===r.k?'#fff':r.c,c:rInv[r.k]?r.c:'#667'});eBtnR.push(b);});const eb={x:x0+446,y:elY-13,w:174,h:24,act:'enchant'};drwBtn(eb.x,eb.y,eb.w,eb.h,'装備中ツールに付加',{st:'#9bd',c:'#9bd'});eBtnR.push(eb);
-  const fY=elY+58;sf(13);ft('因子ボックス(クリック または 1〜3 キー):',x0+16,fY,'#ec8');
+  const fY=elY+53;sf(13);ft('因子ボックス(クリック または 1〜3 キー):',x0+16,fY,'#ec8');
   [['a','1:α→apple'],['b','2:β→chest'],['g','3:γ→即craft']].forEach(([tp,lb],i)=>{const ct=facs.filter(x=>x.tp===tp).length+(edit?.fac?.tp===tp?1:0),ac=edit?.fac?.tp===tp,c=ET[FE[tp]].c,r={x:x0+16+i*145,y:fY+14,w:136,h:28,act:'fac',tp};drwBtn(r.x,r.y,r.w,r.h,`${lb} (${ct})`,{st:ac?'#fff':ct>0?c:'#334',c:ct>0?c:'#556',fill:ac?'rgba(70,50,80,.9)':'rgba(22,22,28,.9)',lw:ac?2:1});eBtnR.push(r);});
-  sf(12);ft('Shift: 白/緑切替(性能・耐久×1.5)   Backspace: 1文字返却   Enter: 作成   Esc: キャンセル',x0+16,y0+524,'#8b8');
+  sf(12);ft('火:威力/採掘  水:耐久  風:速度/射程  雷:威力/速度   Enter:作成  Esc:戻る',x0+16,y0+524,'#8b8');
 }
 function drwCont(){
   cSlR=[];cTlR=[];cRnR=[];eBtnR=[];const o=cObj;if(!o)return;
