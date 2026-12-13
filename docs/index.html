@@ -51,7 +51,7 @@ kbd{background:#16241d;border:1px solid #4a8564;border-bottom-width:2px;border-r
           </ol>
           <div class=intro-notes>
             <div>※緑色のブロックから手に入る「<span style="color:#4dff5e">アンコモン文字（緑）</span>」を使ってツールを作ると、性能や耐久値がアップします。</div>
-            <div>※夜になると地上にも敵が現れるため、明かりや装備を整えましょう。</div>
+            <div>※高い場所から落下するとダメージを受けます。はしごを活用しましょう。</div>
           </div>
         </section>
         <section class=intro-sec style="flex:1">
@@ -119,6 +119,11 @@ const M=Math,flr=M.floor,cil=M.ceil,rnd=M.random,abs=M.abs,hyp=M.hypot,sin=M.sin
 const GY=6,W=96,BAND=20,VW=32,VH=18,CW=24,CH=32,GH=VH*CH,HH=226,MSPD=7,ACC=70,GRV=24,JMP=10.5,DGH=2,DGP=1;
 const LR=9,LG=.6,AA=.4,BR=.85,SA=[.45,.25],STINT='255,245,220',LTINT='150,190,255',AR=10,AOM=1.5,AS=3.6,DR=3.5,LRP=5.5,MN=.12,MNB=.25;
 const RM=2,CAP=16,SPW=300,NSL=7,FHEAL=8,MTX=12,MSL=9,BPB=2,BFU=2.5,BRP=90,BDM=3,MHP=20,BFD=5,RPX=50,BSP=720,GCD=.55,DB=100,BDY=64;
+// Feature toggle: set true to restore normal and ZETA zombie spawning.
+const ZOMBIES_ENABLED=false;
+const FALL_SAFE_SPEED=12;
+const fallDamage=speed=>speed>FALL_SAFE_SPEED?Math.max(1,Math.floor((speed*speed-FALL_SAFE_SPEED*FALL_SAFE_SPEED)/(2*GRV))):0;
+const activeEnemies=list=>ZOMBIES_ENABLED?list:list.filter(e=>!e.isZombie&&!e.isZeta&&e.k!=='zombie'&&e.k!=='zeta');
 const MF='"Courier New",monospace',UF='"DejaVu Sans","Courier New",monospace',RF='22px "DejaVu Sans","Segoe UI Historic","Noto Sans Runic","Segoe UI Symbol",monospace',WF='300 26px "Hack","Fira Code","Source Code Pro","Menlo","Consolas","DejaVu Sans Mono","Liberation Mono","Courier New",monospace';
 const RUNES=[{k:'fire',ch:'ᚲ',n:'火',c:'#ff7a3c'},{k:'water',ch:'ᛚ',n:'水',c:'#5ab4ff'},{k:'wind',ch:'ᚨ',n:'風',c:'#9fe8c8'},{k:'thunder',ch:'ᚦ',n:'雷',c:'#ffe45c'}];
 const D4=[[1,0],[-1,0],[0,1],[0,-1]],D8=[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
@@ -335,7 +340,7 @@ function restoreMyWorld(){
   for(let x=0;x<W;x++){ter[x]=s.ter[x];til[x]=s.til[x];bed[x]=s.bed[x];bWall[x]=s.bWall[x];rmAt[x]=s.rmAt[x];rar[x]=s.rar[x];sco[x]=s.sco[x];objg[x]=Array(H).fill(null);}
   rooms.length=0;rooms.push(...s.rooms);bossRid=s.bossRid;bossDoor=s.bossDoor;bossRevealed=s.bossRevealed;
   objs=(s.objs||[]).map(desObj);rebuildObjg();
-  lmps=s.lmps;bmbs=s.bmbs;exps=s.exps;blts=s.blts;fbs=s.fbs;ens=s.ens;drps=(s.drps||[]).map(desDrp);stmps=s.stmps;embs=s.embs;
+  lmps=s.lmps;bmbs=s.bmbs;exps=s.exps;blts=s.blts;fbs=s.fbs;ens=activeEnemies(s.ens||[]);drps=(s.drps||[]).map(desDrp);stmps=s.stmps;embs=s.embs;
   burnB.clear();for(const[k,v]of s.burnB)burnB.set(k,v);
   Object.assign(P,s.P);gTime=s.gTime??10;cleared=s.cleared;clearT=s.clearT;clearHide=s.clearHide;zSpwT=s.zSpwT??1.5;zetaSpawned=s.zetaSpawned??0;lastAnnDay=gDay();
   for(const k in s.etTm)if(ET[k])ET[k].tm=s.etTm[k];
@@ -618,7 +623,7 @@ function mpHandleMsg(m){
     unpackBand(m.band);if(Array.isArray(m.surfY))for(let x=0;x<W;x++)surfY[x]=m.surfY[x]??GY;
     rooms.length=0;rooms.push(...m.rooms);bossRid=m.bossRid;bossDoor=m.bossDoor||null;bossRevealed=m.bossRevealed||0;
     objs=(m.objs||[]).map(desObj);rebuildObjg();
-    lmps=m.lmps||[];ens=m.ens||[];drps=(m.drps||[]).map(desDrp);fbs=m.fbs||[];bmbs=m.bmbs||[];blts=m.blts||[];
+    lmps=m.lmps||[];ens=activeEnemies(m.ens||[]);drps=(m.drps||[]).map(desDrp);fbs=m.fbs||[];bmbs=m.bmbs||[];blts=m.blts||[];
     gTime=m.gTime??10;cleared=m.cleared||0;clearHide=m.clearHide||0;clearT=cleared?2:0;
     burnB.clear();for(const b of(m.burnB||[]))burnB.set(`${b.x},${b.y}`,b);
     applyRemState(m.p);
@@ -640,7 +645,7 @@ function mpHandleMsg(m){
     }
     if(m.t==='state'){
       applyRemState(m.p);
-      ens=m.ens||[];drps=(m.drps||[]).map(desDrp);fbs=m.fbs||[];bmbs=m.bmbs||[];lmps=m.lmps||[];blts=m.blts||[];
+      ens=activeEnemies(m.ens||[]);drps=(m.drps||[]).map(desDrp);fbs=m.fbs||[];bmbs=m.bmbs||[];lmps=m.lmps||[];blts=m.blts||[];
       if(typeof m.gTime==='number')gTime=m.gTime;if(m.bossDoor)bossDoor=m.bossDoor;if(m.bossRevealed)bossRevealed=1;
       if(m.cleared&&!cleared){cleared=1;clearT=0;clearHide=0;}
       burnB.clear();for(const b of(m.burnB||[]))burnB.set(`${b.x},${b.y}`,b);
@@ -803,7 +808,7 @@ function applySaveData(d){
   bossRid=d.bossRid||0;bossDoor=d.bossDoor||null;bossRevealed=d.bossRevealed||0;
   objs=(d.objs||[]).map(desObj);rebuildObjg();
   lmps=d.lmps||[];bmbs=d.bmbs||[];exps=[];blts=d.blts||[];fbs=d.fbs||[];
-  ens=d.ens||[];drps=(d.drps||[]).map(desDrp);stmps=[];embs=[];flts=[];
+  ens=activeEnemies(d.ens||[]);drps=(d.drps||[]).map(desDrp);stmps=[];embs=[];flts=[];
   burnB.clear();for(const[k,v]of(d.burnB||[]))burnB.set(k,v);
   Object.assign(P,d.P,{vx0:d.P.x,vy0:d.P.y,sm:0,sdCd:0,lad:0});
   for(const k in inv)inv[k]=0;if(d.inv)for(const k in d.inv)if(k in inv)inv[k]=d.inv[k];
@@ -1001,7 +1006,7 @@ function runCommand(raw){
   else if(c==='god'){P.god=!P.god;if(P.god)P.stn=P.brn=0;sfx('equip');say(`無敵・無重力状態(GOD MODE): ${P.god?'ON':'OFF'}`);}
   else if(c==='heal'){P.hp=MHP;P.brn=P.stn=0;sfx('buy');say('体力を全回復しました');}
   else if(c==='killboss'||c==='boom'){const b=ens.find(e=>e.isBoss);if(b)dmgEn(b,b.hp,P.x+P.w/2);else{say('現在ボスは存在しません');sfx('error');}}
-  else if(c==='zeta'){if(!ens.some(e=>e.isZeta)){spwZeta(1);say('特殊個体「ζ」を召喚しました');}else{say('特殊個体「ζ」はすでに出現しています');sfx('error');}}
+  else if(c==='zeta'){if(!ZOMBIES_ENABLED){say('ゾンビ機能は現在停止中です');return sfx('error');}if(!ens.some(e=>e.isZeta)){spwZeta(1);say('特殊個体「ζ」を召喚しました');}else{say('特殊個体「ζ」はすでに出現しています');sfx('error');}}
   else if(['morning','noon','evening','night'].includes(c)){
     const mp={morning:6,noon:12,evening:17.5,night:23}[c];
     setGameTime(gDay()*24+mp);
@@ -1150,16 +1155,27 @@ addEventListener('paste',e=>{if(ui==='pause'&&MP.mode==='join'){const s=(e.clipb
 function equip(i){if(i>=tls.length)return say(`ツール枠 ${i+1} はありません(backpack で増やせます)`);if(!tls[i])return say(`ツール枠 ${i+1} は空です`);held=held===i?-1:i;if(held>=0)lHeld=held;sfx('equip');say(held===i?`${tls[i].text} を持ちました`:'ツールをしまいました');}
 function tglSh(){if(held>=0){lHeld=held;held=-1;sfx('equip');say('ツールをしまいました');}else{const i=tls[lHeld]?lHeld:tls.findIndex(Boolean);if(i>=0){held=lHeld=i;sfx('equip');say(`${tls[held].text} を持ちました`);}}}
 function cycTool(d){const f=tls.map((t,i)=>t?i:-1).filter(i=>i>=0);if(!f.length)return;const o=[-1,...f];held=o[(o.indexOf(held)+d+o.length)%o.length];if(held>=0)lHeld=held;sfx('equip');say(held>=0?`${tls[held].text} を持ちました`:'手ぶら');}
-function canAff(w,ra){const nd={};for(const ch of w){const k=ra?ch.toUpperCase():ch;nd[k]=(nd[k]||0)+1;}return Object.entries(nd).every(([k,n])=>(inv[k]||0)>=n);}
+// Count both rarities, including letters reserved by the current input.
+function recipeNeeds(w){
+  const stock={...inv},need={};
+  if(edit)for(const k of edit.ks)stock[k]=(stock[k]||0)+1;
+  for(const ch of w)need[ch]=(need[ch]||0)+1;
+  return Object.entries(need).map(([ch,n])=>{const have=(stock[ch]||0)+(stock[ch.toUpperCase()]||0);return {ch,need:n,have,missing:Math.max(0,n-have)};});
+}
+function canAff(w){return recipeNeeds(w).every(r=>r.missing===0);}
 function fillWord(w){
-  if(!edit)return 0;for(const k of edit.ks)inv[k]++;edit.ks=[];edit.tx='';
-  for(const ch of w){const p=edit.ra?ch.toUpperCase():ch,a=edit.ra?ch:ch.toUpperCase(),k=inv[p]>0?p:inv[a]>0?a:null;if(!k){say(`「${ch}」が足りません`);sfx('error');return 0;}inv[k]--;edit.ks.push(k);edit.tx+=ch;}
+  if(!edit)return 0;
+  for(const k of edit.ks)inv[k]++;
+  edit.ks=[];edit.tx='';edit.recipe=w;
+  const missing=recipeNeeds(w).filter(r=>r.missing>0);
+  if(missing.length){say(w+' 不足: '+missing.map(r=>r.ch+'×'+r.missing).join(' / '));sfx('error');return 0;}
+  for(const ch of w){const p=edit.ra?ch.toUpperCase():ch,a=edit.ra?ch:ch.toUpperCase(),k=inv[p]>0?p:a;inv[k]--;edit.ks.push(k);edit.tx+=ch;}
   sfx('key');return 1;
 }
-function startEdit(){edit={tx:'',ks:[],fac:null,ra:0};ui='edit';mDn=rDn=0;sfx('open');clrKeys();}
+function startEdit(){edit={tx:'',ks:[],fac:null,ra:0,recipe:null};ui='edit';mDn=rDn=0;sfx('open');clrKeys();}
 function canEdit(){if(edit){for(const k of edit.ks)inv[k]++;if(edit.fac)facs.push(edit.fac);}edit=null;ui='none';}
 function selFac(tp){
-  if(!edit)return;if(edit.fac){const s=edit.fac.tp===tp;facs.push(edit.fac);edit.fac=null;if(s)return sfx('ui');}
+  if(!edit)return;edit.recipe=null;if(edit.fac){const s=edit.fac.tp===tp;facs.push(edit.fac);edit.fac=null;if(s)return sfx('ui');}
   const i=facs.findIndex(f=>f.tp===tp);if(i<0){say(`${FN[tp]}因子がありません(${FN[tp]}を倒すと確率で落とす)`);return sfx('error');}
   if(tp==='g'){const sl=tls.findIndex(t=>!t);if(sl<0){say('空きのツール枠がありません');return sfx('error');}facs.splice(i,1);for(const k of edit.ks)inv[k]++;tls[sl]=mkTool('craft');held=lHeld=sl;edit=null;ui='none';sfx('craft');return say('γボックス: クラフトブロックを作成(右クリックで置く)');}
   edit.fac=facs.splice(i,1)[0];sfx('open');say(`${FN[tp]}ボックス: ${FW[tp]} と打つ`);
@@ -1178,11 +1194,11 @@ function editKey(e){
   if(e.ctrlKey||e.metaKey||e.altKey||!edit){if(!edit)ui='none';return;}
   if(e.code==='Escape'){e.preventDefault();return canEdit();}
   if(e.code==='ShiftLeft'||e.code==='ShiftRight'){e.preventDefault();if(e.repeat)return;edit.ra=!edit.ra;sfx('ui');return say(edit.ra?'アンコモン(緑)の文字を使います':'コモン(白)の文字を使います');}
-  if(e.code==='Tab'){e.preventDefault();const ls=edit.fac?[FW[edit.fac.tp]]:REC,h=ls.find(w=>w.startsWith(edit.tx)&&w!==edit.tx)||ls.find(w=>canAff(w,edit.ra));if(h)fillWord(h);return;}
+  if(e.code==='Tab'){e.preventDefault();const ls=edit.fac?[FW[edit.fac.tp]]:REC,h=ls.find(w=>w.startsWith(edit.tx)&&w!==edit.tx)||ls.find(w=>canAff(w));if(h)fillWord(h);return;}
   if(e.code==='Enter'){e.preventDefault();if(!e.repeat)okEdit();return;}
-  if(e.code==='Backspace'){e.preventDefault();if(edit.tx.length){inv[edit.ks.pop()]++;edit.tx=edit.tx.slice(0,-1);sfx('key');}return;}
+  if(e.code==='Backspace'){e.preventDefault();if(edit.tx.length){edit.recipe=null;inv[edit.ks.pop()]++;edit.tx=edit.tx.slice(0,-1);sfx('key');}return;}
   const dg=e.code.match(/^Digit([1-3])$/);if(dg){e.preventDefault();return selFac('abg'[+dg[1]-1]);}
-  const m=e.code.match(/^Key([A-Z])$/);if(m){e.preventDefault();const ch=m[1].toLowerCase(),k=edit.ra?m[1]:ch;if(edit.tx.length>=MTX)return say(`最大 ${MTX} 文字です`);if(inv[k]<=0){say(`インベントリに ${isU(k)?'アンコモンの ':'コモンの '}${ch} がありません`);return sfx('error');}inv[k]--;edit.ks.push(k);edit.tx+=ch;sfx('key');}
+  const m=e.code.match(/^Key([A-Z])$/);if(m){e.preventDefault();const ch=m[1].toLowerCase(),k=edit.ra?m[1]:ch;if(edit.tx.length>=MTX)return say(`最大 ${MTX} 文字です`);if(inv[k]<=0){say(`インベントリに ${isU(k)?'アンコモンの ':'コモンの '}${ch} がありません`);return sfx('error');}edit.recipe=null;inv[k]--;edit.ks.push(k);edit.tx+=ch;sfx('key');}
 }
 function clkEdit(){const b=eBtnR.find(r=>hitR(mx,my,r));if(!b)return;if(b.act==='rec')fillWord(b.word);else if(b.act==='fac')selFac(b.tp);else if(b.act==='ra'){edit.ra=!edit.ra;sfx('ui');}else if(b.act==='ok')okEdit();else if(b.act==='can')canEdit();}
 
@@ -1395,6 +1411,7 @@ function findSurfSpawnX(forceFar=0){
   return null;
 }
 function spwZombie(){
+  if(!ZOMBIES_ENABLED)return 0;
   const sp=findSurfSpawnX(0);if(!sp)return 0;
   ens.push({
     k:'zombie',isZombie:1,ch:'z',c:'#d86aff',
@@ -1408,6 +1425,7 @@ function spwZombie(){
   return 1;
 }
 function spwZeta(force=0){
+  if(!ZOMBIES_ENABLED)return 0;
   const sp=findSurfSpawnX(1);if(!sp&&!force)return 0;
   const sx=sp?sp[0]:2,sy=sp?sp[1]:max(1,surfY[2]-2);
   zetaSpawned=1;
@@ -1424,6 +1442,7 @@ function spwZeta(force=0){
   return 1;
 }
 function updNightZombies(dt){
+  if(!ZOMBIES_ENABLED)return;
   if(isNight()){
     const d=gDay();
     if(d===3&&!zetaSpawned)spwZeta(0);
@@ -1910,7 +1929,7 @@ function update(dt){
   const fl=P.vy;movEnt(P,dt);P.gnd=colBox(P.x,P.y+.025,P.w,P.h);
   if(doorNoCd>0)doorNoCd=max(0,doorNoCd-dt);
   if(ctrl&&bossDoor&&bossDoor.state==='closed'&&doorNoCd<=0&&(keys.ArrowRight||keys.KeyD)&&P.x+P.w>=bossDoor.x-.16&&P.x<bossDoor.x&&P.y+P.h>bossDoor.y0&&P.y<bossDoor.y1+1)openDoorUI();
-  if(P.gnd&&!wG&&fl>7)sfx('land');if(P.gnd&&abs(P.vx)>2){if((stpT-=dt)<=0){sfx('step');stpT=.26;}}else stpT=.05;
+  if(P.gnd&&!wG&&fl>7)sfx('land');if(!P.god&&!P.lad&&P.gnd&&P.vy===0){const damage=fallDamage(fl);if(damage){sfx('land');hurtP(damage,undefined,1);say('落下ダメージ: '+damage);}}if(P.gnd&&abs(P.vx)>2){if((stpT-=dt)<=0){sfx('step');stpT=.26;}}else stpT=.05;
   P.sm=max(0,P.sm-dt*2.8);
   P.vx0=clp(P.vx0+(P.x-P.vx0)*(1-M.exp(-(44-28*P.sm)*dt)),P.x-.45,P.x+.45);
   P.vy0=clp(P.vy0+(P.y-P.vy0)*(1-M.exp(-(34-20*P.sm)*dt)),P.y-1.15,P.y+1.15);
@@ -2524,15 +2543,24 @@ function drwMap(nw){
   const ly=my0+mp+20;sf(12);fr(x0+18,ly-5,10,10,'#8c8');ft('地形',x0+34,ly,'#9b9');fr(x0+78,ly-5,10,10,'#29221b');sr(x0+78.5,ly-4.5,9,9,'#554',1);ft('空洞',x0+94,ly,'#9b9');X.fillStyle='#fff';X.beginPath();X.arc(x0+143,ly,3.5,0,PI*2);X.fill();ft('現在地',x0+154,ly,'#9b9');ft('右クリック / Esc: 閉じる',x0+266,ly,'#7a9');
 }
 function drwEdit(){
-  eBtnR=[];const x0=64,y0=64,w=640,h=300;
+  eBtnR=[];const x0=64,y0=64,w=640,h=400;
   drwFrm(x0,y0,w,h,craftAccent(),edit?.fac?`${FN[edit.fac.tp]}ボックス(因子 ${edit.fac.id})に名前を打つ`:'ツール作成 — 名前を入力 または レシピをクリック','#ffe45c');
   drwBox(x0+16,y0+64,edit?edit.tx:'',{st:edit?.ra?'#4dff5e':'#ffe45c',lw:2,c:'#fff',cur:1,rr:edit?.ks.map(isU)});
   [{x:x0+290,y:y0+48,w:175,h:32,act:'ra',lb:edit?.ra?'文字: アンコモン(緑)':'文字: コモン(白)',st:edit?.ra?'#4dff5e':'#ccc',c:edit?.ra?'#4dff5e':'#fff',fill:edit?.ra?'rgba(30,70,40,.9)':'rgba(35,35,40,.9)'},{x:x0+475,y:y0+48,w:78,h:32,act:'ok',lb:'作成',st:'#ffe45c',c:'#ffe45c',fill:'rgba(65,55,20,.9)'},{x:x0+560,y:y0+48,w:64,h:32,act:'can',lb:'戻る',st:'#999',c:'#ccc'}].forEach(b=>{drwBtn(b.x,b.y,b.w,b.h,b.lb,b);eBtnR.push(b);});
   sf(13);ft('レシピ(クリックで自動入力 / Tab で補完):',x0+16,y0+102,'#9a9');let rx=x0+16,ry=y0+118;
-  for(const wd of(edit?.fac?[FW[edit.fac.tp]]:REC)){const cn=canAff(wd,edit?.ra)||canAff(wd,!edit?.ra),bw=wd.length*9+18;if(rx+bw>x0+w-16){rx=x0+16;ry+=32;}const r={x:rx,y:ry,w:bw,h:26,act:'rec',word:wd};drwBtn(r.x,r.y,r.w,r.h,wd,{st:cn?tCol(wd):'#3a3a3a',c:cn?'#fff':'#555',fill:cn?'rgba(30,50,40,.85)':'rgba(18,18,18,.85)'});eBtnR.push(r);rx+=bw+8;}
-  const fY=y0+194;sf(13);ft('因子ボックス(クリック または 1〜3 キー):',x0+16,fY,'#ec8');
+  for(const wd of(edit?.fac?[FW[edit.fac.tp]]:REC)){const cn=canAff(wd),selected=edit?.recipe===wd,bw=wd.length*9+18;if(rx+bw>x0+w-16){rx=x0+16;ry+=32;}const r={x:rx,y:ry,w:bw,h:26,act:'rec',word:wd};drwBtn(r.x,r.y,r.w,r.h,wd,{st:selected?'#ffe45c':cn?tCol(wd):'#835653',c:cn?'#fff':'#dba7a2',lw:selected?2:1,fill:cn?'rgba(30,50,40,.85)':'rgba(42,25,25,.85)'});eBtnR.push(r);rx+=bw+8;}
+  const py=y0+190;
+  fr(x0+16,py,w-32,92,'#101819');sr(x0+16.5,py+.5,w-33,91,'#394e48',1);
+  sf(13,'bold');
+  if(edit?.recipe){
+    const needs=recipeNeeds(edit.recipe),missing=needs.filter(r=>r.missing>0);
+    ft(missing.length?edit.recipe+' — 不足文字':edit.recipe+' — 素材が揃っています',x0+28,py+16,missing.length?'#ff9b85':'#8fe8a3');
+    sf(12);ft('所持数 / 必要数（白・緑の合計）',x0+28,py+34,'#92a9a0');
+    needs.forEach((r,i)=>{const bx=x0+28+(i%5)*118,by=py+53+Math.floor(i/5)*22;sf(13,'bold');ft(r.ch+' '+r.have+'/'+r.need+(r.missing?'  -'+r.missing:''),bx,by,r.missing?'#ff8e82':'#9ce4a7');});
+  }else{ft('レシピをクリックすると必要な文字と不足数を表示します',x0+28,py+25,'#9aaca3');}
+  const fY=y0+300;sf(13);ft('因子ボックス(クリック または 1〜3 キー):',x0+16,fY,'#ec8');
   [['a','1:α→apple'],['b','2:β→chest'],['g','3:γ→即craft']].forEach(([tp,lb],i)=>{const ct=facs.filter(x=>x.tp===tp).length+(edit?.fac?.tp===tp?1:0),ac=edit?.fac?.tp===tp,c=ET[FE[tp]].c,r={x:x0+16+i*145,y:fY+14,w:136,h:28,act:'fac',tp};drwBtn(r.x,r.y,r.w,r.h,`${lb} (${ct})`,{st:ac?'#fff':ct>0?c:'#334',c:ct>0?c:'#556',fill:ac?'rgba(70,50,80,.9)':'rgba(22,22,28,.9)',lw:ac?2:1});eBtnR.push(r);});
-  sf(12);ft('Shift: 白/緑切替(性能・耐久×1.5)   Backspace: 1文字返却   Enter: 作成   Esc: キャンセル',x0+16,y0+276,'#8b8');
+  sf(12);ft('Shift: 白/緑切替(性能・耐久×1.5)   Backspace: 1文字返却   Enter: 作成   Esc: キャンセル',x0+16,y0+376,'#8b8');
 }
 function drwCont(){
   cSlR=[];cTlR=[];cRnR=[];eBtnR=[];const o=cObj;if(!o)return;
