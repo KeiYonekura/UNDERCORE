@@ -2707,9 +2707,22 @@ function drwPlayer(nw){
   drawHeldTool(tl,px,py,a,nw,weaponMotion(localWeaponFX,nw),!!(mDn&&digC));
 
 }
+// Connected wall rendering: shared edges use the same pixel-aligned fill.
+function wallAt(x,y){return inB(x,y)&&objg[x]?.[y]?.tp==='wall';}
+function drawConnectedWall(o){
+  const x=o.x*CW,y=o.y*CH;
+  const l=wallAt(o.x-1,o.y),r=wallAt(o.x+1,o.y),t=wallAt(o.x,o.y-1),b=wallAt(o.x,o.y+1);
+  // Common and uncommon walls share a metallic surface; rarity is still stored in o.ra.
+  worldFill(x,y,CW,CH,'#587d91');
+  if(!l)worldFill(x,y,2,CH,'#344f5e');
+  if(!r)worldFill(x+CW-2,y,2,CH,'#263e4b');
+  if(!t)worldFill(x,y,CW,2,'#a1c3d0');
+  if(!b)worldFill(x,y+CH-2,CW,2,'#233947');
+  if(o.eDT>0)worldFill(x,y,CW,CH,`rgba(255,90,40,${min(.6,o.eDT*.5)})`);
+}
 function drwObj(o){
   const cx=o.x*CW+CW/2,cy=o.y*CH+CH/2;X.save();
-  if(o.tp==='wall'){const x=o.x*CW,y=o.y*CH;fr(x+1,y+1,CW-2,CH-2,'#263e4b');fr(x+3,y+3,CW-6,CH-6,o.ra?'#426d60':'#587d91');fr(x+3,y+3,CW-6,2,'#a1c3d0');fr(x+3,y+CH-5,CW-6,2,'#233947');fr(x+4,y+CH/2-1,CW-8,2,'#324e5d');if(o.ra)sr(x+1.5,y+1.5,CW-3,CH-3,'#65e59c',1.5);if(o.eDT>0)fr(x+1,y+1,CW-2,CH-2,`rgba(255,90,40,${min(.6,o.eDT*.5)})`);}
+  if(o.tp==='wall')drawConnectedWall(o);
   else if(o.tp==='door'){const x=o.x*CW,y=o.y*CH;sr(x+2,y+2,CW-4,CH-4,'#b18a59',2);if(o.sol){fr(x+4,y+4,CW-8,CH-8,'#725437');fr(x+CW-8,y+CH/2,3,3,'#fbd76b');}else fr(x+3,y+4,4,CH-8,'#725437');}
   else if(o.tp==='elevator'){fr(o.x*CW+2,o.y*CH+CH-5,CW-4,4,'#638eaa');sf(18,'bold');ft('↕',cx,cy,o.charge>0?'#9be5b5':'#8099a9');}
   else if(o.tp==='bed'){fr(o.x*CW+2,o.y*CH+CH-9,CW-4,7,'#ba7e91');fr(o.x*CW+3,o.y*CH+CH-12,7,5,'#eadce0');}
