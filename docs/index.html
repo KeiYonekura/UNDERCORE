@@ -96,7 +96,7 @@ kbd{background:#16241d;border:1px solid #4a8564;border-bottom-width:2px;border-r
               <li><span class=t-name style="color:#7ce38b">・map</span><span class=t-desc>：地図。右クリックで歩いた場所の周辺マップを確認できる</span></li>
               <li><span class=t-name style="color:#64dfdf">・howkeye</span><span class=t-desc>：虫眼鏡。カーソルを合わせた場所の詳細情報を表示する</span></li>
               <li><span class=t-name style="color:#3b9eff">・sheild</span><span class=t-desc>：盾。右クリックで使用するとシールド（青ゲージ）を付与する</span></li>
-              <li><span class=t-name style="color:#8f8">・backpack</span><span class=t-desc>：バックパック。所持できるツールの枠が2つ増える</span></li>
+              <li><span class=t-name style="color:#8f8">・backpack</span><span class=t-desc>：バックパック。Bで開く収納（コモン10枠、アンコモン率で最大15枠）。手持ちは5枠固定</span></li>
             </ul>
           </div>
           <div style="margin-top:10px;padding-top:8px;border-top:1px dashed #2d543e;font-size:12px;color:#8bb89c;text-align:center">
@@ -111,6 +111,7 @@ kbd{background:#16241d;border:1px solid #4a8564;border-bottom-width:2px;border-r
         <button id=startBtn type=button>▶ ゲームスタート (Enter / Space)</button>
       </div>
       <div style="font-size:13px;color:#9ac4a8;margin:12px auto;max-width:650px">新ツール：E で作成、因子が必要な上位ツールあり。door / bed / elevator は設置して F、battery は elevator に右クリック、repair / portal / hook は装備して右クリック。beakon は地図に記録。元素は作成画面で選択できます。</div>
+      <div style="font-size:13px;color:#9ac4a8;margin:10px auto">B: backpack収納 / G: 装備中のツールを落とす / lightは壁を右クリックして設置。死亡時は手持ち・収納のツールが落ちます。</div>
       <div id=introHint class=intro-hint>ボタンを押すか Enter / Space キーで開始します</div>
     </div>
   </div>
@@ -238,7 +239,25 @@ let camX=0,camY=0,cOx=0,cOy=0,cInit=0,cLift=0,cShk=0,thr=0,surf=1,ltR=DR,rAmbId=
 const inv={};for(let i=0;i<26;i++)inv[chr(97+i)]=inv[chr(65+i)]=0;
 const facs=[],rInv={fire:0,water:0,wind:0,thunder:0},FN={a:'α',b:'β',g:'γ'},FW={a:'apple',b:'chest',g:'craft'},FE={a:'alpha',b:'beta',g:'gamma'};
 let coins=0,boxes=0,held=-1,lHeld=0,edit=null,actMap=null,ui='none';
-const tls=[null];
+const HAND_SLOTS=5;
+const tls=Array(HAND_SLOTS).fill(null);
+let backpackSlots=[],bagSelected=null,bagRows=[],lampPickupPending=false;
+const bagCapacity=q=>10+M.round(5*clp(q||0,0,1));
+function upgradeBackpack(q){
+  const n=bagCapacity(q);if(backpackSlots.length>=n)return false;
+  while(backpackSlots.length<n)backpackSlots.push(null);return true;
+}
+function loadToolStorage(d){
+  const old=(Array.isArray(d.tls)?d.tls:[]).map(desTl);
+  tls.splice(0,tls.length,...Array.from({length:HAND_SLOTS},(_,i)=>old[i]||null));
+  backpackSlots=(Array.isArray(d.backpack)?d.backpack:[]).map(desTl);
+  const overflow=old.slice(HAND_SLOTS);
+  if(overflow.length){
+    while(backpackSlots.length<max(10,overflow.length))backpackSlots.push(null);
+    for(const t of overflow)if(t){const i=backpackSlots.indexOf(null);if(i>=0)backpackSlots[i]=t;else backpackSlots.push(t);}
+  }
+  bagSelected=null;
+}
 let hudR=[],eBtnR=[],cSlR=[],cTlR=[],cRnR=[],mClsR=null,cmdR=[];
 let drps=[],fbs=[],objs=[],paused=0,vol=.5,cObj=null,cSel=0,stmps=[],bossRid=0,bossDoor=null,bossRevealed=0,doorNoCd=0,doorSel=0,doorR=[],embs=[],sFlsh=0,cmdTx='',cleared=0,clearT=0,clearHide=0,clrBtnR=null;
 let lastAnnDay=-1,dayBan={day:0,t:0,mx:5.6},zSpwT=3.5,zetaSpawned=0;
@@ -293,7 +312,7 @@ const totLet=()=>Object.values(inv).reduce((a,b)=>a+b,0),syncM=()=>{mwx=mx+cOx;m
 const MP_CHARS='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 // Keep PeerJS's built-in ICE configuration, including its public TURN fallback.
 const MP_PEER_OPT={host:'0.peerjs.com',port:443,path:'/',secure:true,debug:1,pingInterval:5000};
-const MP_PREFIX='undercore-v4-';
+const MP_PREFIX='undercore-v5-';
 const MP_JOIN_TIMEOUT=60000;
 const MP={role:'none',code:'',status:'',err:0,busy:0,mode:'menu',inCode:'',connected:0,transport:'',peer:null,conn:null,bc:null,bcId:rnd().toString(36).slice(2,8),syncT:0,lastRx:0,saved:null,drpSeq:1,pBtns:[],reqH:0,joinTm:null,joinReqIv:null,chSeq:1,rxBuf:{},txQ:[],txBusy:0,initSent:0,epoch:0,bcRemote:null,ready:false,initTm:null};
 let R=null;
@@ -369,7 +388,7 @@ function packPlayerState(){
   const t=hTool();
   return{
     x:P.x,y:P.y,vx:P.vx,vy:P.vy,hp:P.hp,sp:P.sp,maxSp:P.maxSp,god:P.god,inv:P.inv,stn:P.stn,brn:P.brn,
-    mwx,mwy,tl:t?{text:t.text,q:t.q||0,m:t.m||1,element:elem(t)}:null,swg:P.swg,muz:P.muz,
+    mwx,mwy,carryLight:tls.some(t=>t?.text==='light'),tl:t?{text:t.text,q:t.q||0,m:t.m||1,element:elem(t)}:null,swg:P.swg,muz:P.muz,
     digC:digC?[digC[0],digC[1]]:null,digP:digC?digP/max(.05,digTm(digC)):0,
     ltR,aeX,aeY,sVis,skyH,surf,rAmbId,rAmbC,role:MP.role
   };
@@ -377,11 +396,11 @@ function packPlayerState(){
 function applyRemState(ps){
   if(!ps)return;
   if(!R){
-    R={x:ps.x,y:ps.y,vx0:ps.x,vy0:ps.y,w:P.w,h:P.h,vx:0,vy:0,hp:ps.hp,sp:ps.sp||0,maxSp:ps.maxSp||0,chat:null,god:ps.god,inv:ps.inv,stn:ps.stn,brn:ps.brn,fcT:0,mwx:ps.mwx,mwy:ps.mwy,tl:ps.tl,swg:ps.swg,muz:ps.muz,digC:ps.digC,digP:ps.digP,ltR:ps.ltR||DR,aeX:ps.aeX||0,aeY:ps.aeY||0,sVis:ps.sVis||0,skyH:ps.skyH||0,surf:ps.surf||0,rAmbId:ps.rAmbId||0,rAmbC:ps.rAmbC||0,role:ps.role};
+    R={x:ps.x,y:ps.y,vx0:ps.x,vy0:ps.y,w:P.w,h:P.h,vx:0,vy:0,hp:ps.hp,sp:ps.sp||0,maxSp:ps.maxSp||0,chat:null,god:ps.god,inv:ps.inv,stn:ps.stn,brn:ps.brn,fcT:0,mwx:ps.mwx,mwy:ps.mwy,tl:ps.tl,carryLight:!!ps.carryLight,swg:ps.swg,muz:ps.muz,digC:ps.digC,digP:ps.digP,ltR:ps.ltR||DR,aeX:ps.aeX||0,aeY:ps.aeY||0,sVis:ps.sVis||0,skyH:ps.skyH||0,surf:ps.surf||0,rAmbId:ps.rAmbId||0,rAmbC:ps.rAmbC||0,role:ps.role};
     return;
   }
   if(hyp(ps.x-R.vx0,ps.y-R.vy0)>8){R.vx0=ps.x;R.vy0=ps.y;}
-  Object.assign(R,{x:ps.x,y:ps.y,vx:ps.vx,vy:ps.vy,hp:ps.hp,sp:ps.sp||0,maxSp:ps.maxSp||0,god:ps.god,inv:ps.inv,stn:ps.stn,brn:ps.brn,mwx:ps.mwx,mwy:ps.mwy,tl:ps.tl,swg:ps.swg,muz:ps.muz,digC:ps.digC,digP:ps.digP,ltR:ps.ltR||DR,aeX:ps.aeX||0,aeY:ps.aeY||0,sVis:ps.sVis||0,skyH:ps.skyH||0,surf:ps.surf||0,rAmbId:ps.rAmbId||0,rAmbC:ps.rAmbC||0,role:ps.role});
+  Object.assign(R,{x:ps.x,y:ps.y,vx:ps.vx,vy:ps.vy,hp:ps.hp,sp:ps.sp||0,maxSp:ps.maxSp||0,god:ps.god,inv:ps.inv,stn:ps.stn,brn:ps.brn,mwx:ps.mwx,mwy:ps.mwy,tl:ps.tl,carryLight:!!ps.carryLight,swg:ps.swg,muz:ps.muz,digC:ps.digC,digP:ps.digP,ltR:ps.ltR||DR,aeX:ps.aeX||0,aeY:ps.aeY||0,sVis:ps.sVis||0,skyH:ps.skyH||0,surf:ps.surf||0,rAmbId:ps.rAmbId||0,rAmbC:ps.rAmbC||0,role:ps.role});
 }
 function mpFlushTx(){
   if(MP.txBusy)return;
@@ -441,7 +460,7 @@ function mpTileChg(cells){if(cells.length)invalidateLight(cells);if(!isHost()||!
 function mpSyncObjs(){invalidateLight();if(!isHost()||!MP.connected)return;mpSend({t:'obj_all',objs:objs.map(serObj)});}
 function mpReqDepth(y){const ty=cil(y/BAND)*BAND;if(ty<=MP.reqH)return;MP.reqH=ty;mpSend({t:'need_depth',y:ty});}
 function mpCleanup(delayClose=0){
-  utilityPending=null;hookAnchor=null;liftRide=null;utility=null;localWeaponFX=remoteWeaponFX=null;nextSwingVisual=0;
+  utilityPending=null;hookAnchor=null;liftRide=null;utility=null;bagSelected=null;lampPickupPending=false;localWeaponFX=remoteWeaponFX=null;nextSwingVisual=0;
   MP.epoch++;MP.bcRemote=null;MP.ready=false;
   if(MP.initTm){clearTimeout(MP.initTm);MP.initTm=null;}
   if(MP.joinTm){clearTimeout(MP.joinTm);MP.joinTm=null;}
@@ -596,7 +615,7 @@ function mpLeave(silent=0,reason=''){
   if(was==='host')mpSend({t:'room_close'});
   else if(was==='guest')mpSend({t:'leave'});
   mpCleanup(was==='host'||was==='guest'?1:0);
-  MP.role='none';MP.code='';MP.mode='menu';MP.err=0;MP.status='';P.chat=null;closeChat();if(ui==='cont'||ui==='map'||ui==='utility'){ui='none';cObj=null;actMap=null;utility=null;}
+  MP.role='none';MP.code='';MP.mode='menu';MP.err=0;MP.status='';P.chat=null;closeChat();if(ui==='cont'||ui==='map'||ui==='utility'||ui==='backpack'){ui='none';cObj=null;actMap=null;utility=null;}
   if(was==='guest'){restoreMyWorld();say(reason||'二人プレイを終了し、自分のワールドに戻りました');}
   else if(was==='host'){say(reason||'二人プレイを終了しました');}
   if(!silent)sfx('ui');
@@ -675,20 +694,20 @@ function mpHandleMsg(m){
       return;
     }
     if(m.t==='got_drp'){
-      const d=m.d;if(!d)return;
+      const d=m.d?desDrp(m.d):null;if(!d)return;
       if(d.k==='coin'){coins+=d.a||1;sfx('coin');addFlt(P.x+P.w/2,P.y-.5,`+${d.a||1}◎`,'#ffe45c');}
       else if(d.k==='let'){if(addLet(d.key,1)>0)sfx('ping');else mpSend({t:'drop_back',d});}
-      else if(d.k==='tl'){if(giveTl(d.tl)){sfx('ping');say(`${d.tl.text} を拾いました`);}else mpSend({t:'drop_back',d});}
+      else if(d.k==='tl'){if(giveTl(d.tl)){sfx('ping');say(`${d.tl.text} を拾いました`);}else mpSend({t:'drop_back',d:serDrp(d)});}
       else if(d.k==='fac'){facs.push({tp:d.tp,id:d.id});sfx('ping');say(`${FN[d.tp]}因子 ${d.id} を入手`);}
       else if(d.k==='rn'){if(rInv[d.r]<CAP){rInv[d.r]++;sfx('ping');say(`${RUNES.find(r=>r.k===d.r).n}の元素を入手`);}else mpSend({t:'drop_back',d});}
       return;
     }
-    if(m.t==='pick_lamp_ok'){const sl=tls.findIndex(t=>!t);if(sl>=0){tls[sl]={text:'light'};held=lHeld=sl;sfx('equip');say('light を拾いました');}else mpSend({t:'lamp',x:P.x+P.w/2,y:P.y+P.h/2,vx:0,vy:-1});return;}
-    if(m.t==='refund_tl'){if(m.tl&&!giveTl(m.tl))mpSend({t:'drop_back',d:{k:'tl',tl:m.tl}});sfx('error');if(m.msg)say(m.msg);return;}
+    if(m.t==='pick_lamp_ok'){lampPickupPending=false;if(!m.ok)return say('light を回収できませんでした');const t=m.tl?desTl(m.tl):mkTool('light'),sl=tls.findIndex(t=>!t);if(sl>=0){tls[sl]=t;held=lHeld=sl;sfx('equip');say('light を拾いました');}else{const[x,y]=ctr(P);dropToolAt(t,x,y);}return;}
+    if(m.t==='refund_tl'){if(m.tl&&!giveTl(desTl(m.tl)))mpSend({t:'drop_back',d:{k:'tl',tl:m.tl}});sfx('error');if(m.msg)say(m.msg);return;}
     if(m.t==='utility_res'){const p=utilityPending;utilityPending=null;if(p)finishUtility(p.action,p.tool,m);return;}
     if(m.t==='cont_res'){
       if(!m.ok){if(m.msg)say(m.msg);sfx('error');return;}
-      if(m.op==='take'){if(m.it.k==='tl')giveTl(m.it.tl);else rInv[m.it.r]++;sfx('equip');}
+      if(m.op==='take'){if(m.it.k==='tl')giveTl(desTl(m.it.tl));else rInv[m.it.r]++;sfx('equip');}
       else if(m.op==='put_tl'){if(held===m.sl)held=-1;tls[m.sl]=null;sfx('equip');}
       else if(m.op==='put_rn'){rInv[m.rk]--;sfx('equip');}
       return;
@@ -708,7 +727,7 @@ function mpHandleMsg(m){
       ter[x][y]=0;til[x][y]=' ';mpTileChg([[x,y]]);
       mpSend({t:'dig_ok',k,x,y});return;
     }
-    if(m.t==='drop_back'){if(m.d&&(R||m.x!==undefined))drps.push(mkDrp(m.x??(R.x+R.w/2),m.y??(R.y+R.h/2),m.d));return;}
+    if(m.t==='drop_back'){if(m.d&&(R||m.x!==undefined)){const d=desDrp(m.d);delete d.id;delete d.age;delete d._req;delete d.x;delete d.y;drps.push(mkDrp(m.x??(R.x+R.w/2),m.y??(R.y+R.h/2),d));}return;}
     if(m.t==='hit_en'){
       const e=ens.find(q=>q.id===m.id);if(!e)return;
       dmgEn(e,m.dmg,m.fx);applyFire(e,m.element);reap();
@@ -716,8 +735,8 @@ function mpHandleMsg(m){
       return;
     }
     if(m.t==='bomb'){bmbs.push({x:m.x,y:m.y,vx:m.vx,vy:m.vy,t:BFU,m:m.m||1});sfx('throw');return;}
-    if(m.t==='lamp'){lmps.push({x:m.x,y:m.y,vx:m.vx,vy:m.vy});sfx('throw');return;}
-    if(m.t==='pick_lamp'){if(m.idx>=0&&m.idx<lmps.length){lmps.splice(m.idx,1);mpSend({t:'pick_lamp_ok'});}return;}
+    if(m.t==='lamp'){let l={x:m.x,y:m.y,vx:m.vx,vy:m.vy};if(m.mount){const a=m.mount;l=R&&mountLampAt(a.x,a.y,m.x,m.y,R);if(!l){mpSend({t:'refund_tl',tl:m.tl||mkTool('light'),msg:'壁に設置できませんでした'});return;}}l.tl=m.tl||serTl(mkTool('light'));addLamp(l);sfx('throw');return;}
+    if(m.t==='pick_lamp'){const i=m.id!=null?lmps.findIndex(l=>l.id===m.id):lmps.findIndex(l=>hyp(l.x-m.x,l.y-m.y)<.3);const l=lmps[i];if(l&&R&&hyp(l.x-R.x-R.w/2,l.y-R.y-R.h/2)<3){lmps.splice(i,1);mpSend({t:'pick_lamp_ok',ok:1,tl:l.tl||serTl(mkTool('light'))});}else mpSend({t:'pick_lamp_ok',ok:0});return;}
     if(m.t==='gun'){blts.push({x:m.x,y:m.y,vx:m.vx,vy:m.vy,lf:1.5,dm:m.dm,element:m.element,owner:'guest'});sfx('shot');return;}
     if(m.t==='place_obj'){
       const{tp,x,y,meta}=m;
@@ -737,17 +756,17 @@ function mpHandleMsg(m){
     }
     if(m.t==='pick_drp'){
       const i=drps.findIndex(d=>d.id===m.id);if(i<0)return;
-      const d=drps.splice(i,1)[0];mpSend({t:'got_drp',d});return;
+      const d=drps[i];if(d.age<=(d.pickupAfter??.5))return;drps.splice(i,1);mpSend({t:'got_drp',d:serDrp(d)});return;
     }
     if(m.t==='cont_op'){
       const o=inB(m.x,m.y)?objg[m.x][m.y]:null;if(!o||!isCont(o.tp)){mpSend({t:'cont_res',ok:0,msg:'コンテナが見つかりません'});return;}
       if(m.op==='take'){
         const it=o.it[m.i];if(!it){mpSend({t:'cont_res',ok:0});return;}
-        o.it.splice(m.i,1);refObj(o);mpSyncObjs();mpSend({t:'cont_res',ok:1,op:'take',it});
+        o.it.splice(m.i,1);refObj(o);mpSyncObjs();mpSend({t:'cont_res',ok:1,op:'take',it:it.k==='tl'?{k:'tl',tl:serTl(it.tl)}:it});
       }else if(m.op==='put_tl'){
         if(o.it.length>=5){mpSend({t:'cont_res',ok:0,msg:'いっぱいです(最大 5)'});return;}
         if(o.tp==='craft'&&m.tl.text==='craft'){mpSend({t:'cont_res',ok:0,msg:'craft の中に craft は入れられません'});return;}
-        const ins=m.tl;if(o.tp==='craft'&&ins.text==='wall'&&ins.dur!=null)ins.dur=max(0,ins.dur-1);
+        const ins=desTl(m.tl);if(o.tp==='craft'&&ins.text==='wall'&&ins.dur!=null)ins.dur=max(0,ins.dur-1);
         o.it.push({k:'tl',tl:ins});refObj(o);mpSyncObjs();mpSend({t:'cont_res',ok:1,op:'put_tl',sl:m.sl});
       }else if(m.op==='put_rn'){
         if(o.tp!=='craft'){mpSend({t:'cont_res',ok:0,msg:'chest にはツールだけ入れられます'});return;}
@@ -819,7 +838,7 @@ function buildSaveData(){
     gTime,cleared,clearT,clearHide,zSpwT,zetaSpawned,drpSeq:MP.drpSeq,
     etTm:Object.fromEntries(Object.keys(ET).map(k=>[k,ET[k].tm])),
     P:{x:P.x,y:P.y,respawn:P.respawn||null,vx:0,vy:0,hp:P.hp,sp:P.sp,maxSp:P.maxSp,god:P.god,stn:0,sImm:0,brn:P.brn,brnT:P.brnT,fcT:0,inv:1},
-    inv:savedInv,facs:savedFacs,rInv:{...rInv},coins,boxes,held,lHeld,tls:tls.map(serTl),vol,muted
+    inv:savedInv,facs:savedFacs,rInv:{...rInv},coins,boxes,held,lHeld,tls:tls.map(serTl),backpack:backpackSlots.map(serTl),vol,muted
   };
 }
 function applySaveData(d){
@@ -838,7 +857,7 @@ function applySaveData(d){
   facs.length=0;facs.push(...(d.facs||[]));
   for(const k in rInv)rInv[k]=d.rInv?.[k]||0;
   coins=d.coins||0;boxes=d.boxes||0;
-  tls.length=0;const nt=(d.tls||[null]).map(desTl);if(!nt.length)nt.push(null);tls.push(...nt);
+  loadToolStorage(d);
   held=d.held>=0&&d.held<tls.length&&tls[d.held]?d.held:-1;lHeld=clp(d.lHeld||0,0,tls.length-1);
   gTime=d.gTime??10;cleared=d.cleared||0;clearT=d.clearT||0;clearHide=d.clearHide||0;
   zSpwT=d.zSpwT??3.5;zetaSpawned=d.zetaSpawned||0;lastAnnDay=gDay();
@@ -1068,7 +1087,7 @@ function clkCmd(){const b=cmdR.find(r=>hitR(mx,my,r));if(!b){if(my<35||my>336){u
 window.runCommand=runCommand;window.warpToBossRoom=warpToBossRoom;window.warpToDoorRoom=warpToDoorRoom;
 
 //EVENTS
-const UIK={cmd:cmdKey,edit:editKey,cont:contKey,pause:pauseKey,map:mapKey,door:doorKey,utility:utilityKey};
+const UIK={cmd:cmdKey,edit:editKey,cont:contKey,pause:pauseKey,map:mapKey,door:doorKey,utility:utilityKey,backpack:backpackKey};
 let started=0,helpOpen=1,helpHideTm=null;
 function openHelp(){
   if(helpHideTm){clearTimeout(helpHideTm);helpHideTm=null;}
@@ -1132,6 +1151,8 @@ addEventListener('keydown',e=>{
   if(e.code==='Escape'||e.code==='KeyP')return tglPause();
   if(e.code==='BracketLeft'||e.key==='['||e.key==='{')return movTool(-1);
   if(e.code==='BracketRight'||e.key===']'||e.key==='}')return movTool(1);
+  if(e.code==='KeyB'){e.preventDefault();return openBackpack();}
+  if(e.code==='KeyG'){e.preventDefault();return dropHeldTool();}
   if(e.code==='KeyE'){e.preventDefault();return startEdit();}
   if(e.code==='KeyF'){if(interactUtility())return;if(nearDoor()){if(bossDoor.state==='closed')openDoorUI();else{say('扉は固く閉ざされている！BOSSを倒すまで出られない！');sfx('clank');}return;}const o=nearCont();if(o){cObj=o;cSel=0;ui='cont';sfx('open');clrKeys();}else say('近くに開けられるものがありません');return;}
   if(e.code==='KeyC'){e.preventDefault();if(!mpActive())return say('二人プレイ中のみ C キーでコメントできます');return openChat();}
@@ -1151,10 +1172,11 @@ addEventListener('mousedown',e=>{
   if(!e.button&&hitR(mx,my,PS_B))return tglPause();
   if(ui==='chat'){if(!e.button)closeChat();return;}
   if(ui==='pause'){if(!e.button)clkPause();return;}
+  if(ui==='backpack'){if(e.button===0||e.button===2)clickBackpack(e.button);return;}
   const uc={cmd:clkCmd,edit:clkEdit,cont:clkCont,door:clkDoor,utility:clickUtility}[ui];if(uc){if(!e.button)uc();return;}
   if(ui==='none'&&!paused&&nearDoor()){const cx=flr(mwx/CW),cy=flr(mwy/CH);if(isDoorCell(cx,cy)){if(bossDoor.state==='closed')openDoorUI();else{say('扉は固く閉ざされている！BOSSを倒すまで出られない！');sfx('clank');}return;}}
   if(ui==='map'){if(e.button===2||(!e.button&&(!mClsR||hitR(mx,my,mClsR)||my<GH))){ui='none';actMap=null;sfx('ui');}return;}
-  if(!e.button&&my>=GH){const r=hudR.find(q=>hitR(mx,my,q));if(r)equip(r.i);return;}
+  if(!e.button&&my>=GH){if(hitR(mx,my,bagHudRect()))return openBackpack();const r=hudR.find(q=>hitR(mx,my,q));if(r)equip(r.i);return;}
   if(isHost()&&MP.initSent&&!MP.connected)return;
   if(!e.button)mDn=1;if(e.button===2){rDn=1;if(ui==='none'&&P.stn<=0)useRight();}
 });
@@ -1176,7 +1198,7 @@ addEventListener('pagehide',()=>{if(started&&!isGuest()&&P.hp>0)saveGame(1);});
 addEventListener('paste',e=>{if(ui==='pause'&&MP.mode==='join'){const s=(e.clipboardData?.getData('text')||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,8);if(s){e.preventDefault();MP.inCode=s;sfx('key');}}});
 
 //EDIT
-function equip(i){if(i>=tls.length)return say(`ツール枠 ${i+1} はありません(backpack で増やせます)`);if(!tls[i])return say(`ツール枠 ${i+1} は空です`);held=held===i?-1:i;if(held>=0)lHeld=held;sfx('equip');say(held===i?`${tls[i].text} を持ちました`:'ツールをしまいました');}
+function equip(i){if(i>=tls.length)return say(`手持ち枠は1〜5です（Bで収納）`);if(!tls[i])return say(`ツール枠 ${i+1} は空です`);held=held===i?-1:i;if(held>=0)lHeld=held;sfx('equip');say(held===i?`${tls[i].text} を持ちました`:'ツールをしまいました');}
 function tglSh(){if(held>=0){lHeld=held;held=-1;sfx('equip');say('ツールをしまいました');}else{const i=tls[lHeld]?lHeld:tls.findIndex(Boolean);if(i>=0){held=lHeld=i;sfx('equip');say(`${tls[held].text} を持ちました`);}}}
 function cycTool(d){const f=tls.map((t,i)=>t?i:-1).filter(i=>i>=0);if(!f.length)return;const o=[-1,...f];held=o[(o.indexOf(held)+d+o.length)%o.length];if(held>=0)lHeld=held;sfx('equip');say(held>=0?`${tls[held].text} を持ちました`:'手ぶら');}
 // Count both rarities, including letters reserved by the current input.
@@ -1207,10 +1229,10 @@ function selFac(tp){
 function okEdit(){
   if(!edit)return;const tx=edit.tx==='shield'?'sheild':edit.tx,rr=edit.ks.map(isU);let md=null;
   if(edit.fac){const w=FW[edit.fac.tp];if(tx!==w){sfx('error');return say(`${FN[edit.fac.tp]}ボックスでは "${w}" と打ってください`);}md=mkTool(w,rr);}
-  else if(tx==='backpack'){if(tls.length>=MSL)return say('これ以上ツール枠を増やせません');for(let i=0;i<BPB&&tls.length<MSL;i++)tls.push(null);edit=null;ui='none';sfx('craft');if(!isGuest())saveGame(1);return say(`backpack を取得! ツール枠が ${tls.length} になりました`);}
+  else if(tx==='backpack'){if(edit.element)return say('backpack は属性非対応です');const q=rr.filter(Boolean).length/Math.max(1,rr.length);if(!upgradeBackpack(q))return say('現在より大きいbackpackは作成できません');edit=null;ui='none';sfx('craft');if(!isGuest())saveGame(1);return say(`backpack 収納 ${backpackSlots.length} 枠 / B で開く`);}
   else if(REC.includes(tx)){const miss=missingFactors(tx);if(miss.length){sfx('error');return say('不足因子: '+miss.map(k=>FN[k]).join(' / '));}md=mkTool(tx,rr);}
   else{sfx('error');return say('作成する名前を入力するか、下のレシピをクリックしてください');}
-  const sl=tls.findIndex(t=>!t);if(sl<0){say('空きのツール枠がありません(backpack で増やせます)');return sfx('error');}
+  const sl=tls.findIndex(t=>!t);if(sl<0){say('手持ち5枠が満杯です（Bで収納へ移す）');return sfx('error');}
   if(edit.element){if(!ELEMENT_TOOLS.has(tx))return say('このツールは属性非対応です。元素の選択を解除してください');if(!rInv[edit.element])return say('元素が不足しています');md.element=edit.element;}
   if(!edit.fac)for(const k of factorNeed(tx))facs.splice(facs.findIndex(f=>f.tp===k),1);
   if(md.element)rInv[md.element]--;
@@ -1264,6 +1286,70 @@ function stpThr(o,r,bn,frc,dt){
 //AI
 const addFlt=(x,y,t,c)=>flts.push({x:x*CW,y:y*CH,t:String(t),c,tm:.9,mx:.9});
 function stnP(s,ps=0){if(!P.god&&P.stn<=0&&P.sImm<=0){P.stn=s;addFlt(P.x+P.w/2,P.y-.8,'⚡','#ffe45c');if(ps)sfx('shot');}}
+function dropToolAt(t,x,y,manual=false){
+ if(!t)return;
+ const p={k:'tl',tl:t,pickupAfter:manual?2:1.2};
+ if(manual){p.vx=(mwx>=x*CW?1:-1)*6;p.vy=-3;}
+ if(isGuest())mpSend({t:'drop_back',d:{...p,tl:serTl(t)},x,y});
+ else drps.push(mkDrp(x,y,p));
+}
+function dropSlot(where,i){
+ const a=where==='bag'?backpackSlots:tls,t=a[i];if(!t)return false;
+ const [x,y]=ctr(P);dropToolAt(t,x,y,true);a[i]=null;
+ if(where==='hand'&&held===i)held=-1;bagSelected=null;hookAnchor=null;
+ say(t.text+' を落としました');sfx('throw');if(!isGuest())saveGame(1);return true;
+}
+function dropHeldTool(){if(!hTool())return say('落とすツールを選択してください');return dropSlot('hand',held);}
+function dropAllTools(x,y){
+ let n=0;
+ for(const a of [tls,backpackSlots])for(let i=0;i<a.length;i++)if(a[i]){dropToolAt(a[i],x,y);a[i]=null;n++;}
+ held=-1;lHeld=0;bagSelected=null;return n;
+}
+function bagHudRect(){return{x:9,y:GH+136,w:52,h:33};}
+function openBackpack(){
+ if(!backpackSlots.length)return say('Eでbackpackを作成すると収納を使えます');
+ bagSelected=null;ui='backpack';mDn=rDn=0;clrKeys();sfx('open');
+}
+function closeBackpack(){bagSelected=null;ui='none';sfx('ui');}
+function bagArray(where){return where==='bag'?backpackSlots:tls;}
+function chooseBagSlot(where,i){
+ const a=bagArray(where);if(i<0||i>=a.length)return;
+ if(!bagSelected){if(a[i]){bagSelected={where,i};sfx('ui');}return;}
+ const old=bagSelected;if(old.where===where&&old.i===i){bagSelected=null;return;}
+ const b=bagArray(old.where);[b[old.i],a[i]]=[a[i],b[old.i]];
+ if((old.where==='hand'&&held===old.i)||(where==='hand'&&held===i))held=-1;
+ bagSelected=null;hookAnchor=null;sfx('equip');if(!isGuest())saveGame(1);
+}
+function backpackKey(e){
+ e.preventDefault();if(e.repeat)return;
+ if(e.code==='Escape'||e.code==='KeyB')return closeBackpack();
+ if(e.code==='KeyG'&&bagSelected)return dropSlot(bagSelected.where,bagSelected.i);
+ if(/^Digit[1-5]$/.test(e.code))chooseBagSlot('hand',Number(e.code.slice(-1))-1);
+}
+function clickBackpack(button){
+ const r=bagRows.find(r=>hitR(mx,my,r));if(!r)return;
+ if(r.close)return closeBackpack();if(button===2)return dropSlot(r.where,r.i);
+ chooseBagSlot(r.where,r.i);
+}
+function drawBackpack(){
+ bagRows=[];const x=66,y=46,w=636,h=470;
+ const close={x:x+w-86,y:y+9,w:70,h:26,close:true};
+ drwFrm(x,y,w,h,'#86ae97','BACKPACK  /  '+backpackSlots.filter(Boolean).length+' / '+backpackSlots.length,'#c4e6ce',close);bagRows.push(close);
+ const drawSlots=(a,where,top)=>{
+   for(let i=0;i<a.length;i++){
+     const t=a[i],bx=x+18+(i%5)*120,by=top+flr(i/5)*66,r={x:bx,y:by,w:112,h:58,where,i};
+     bagRows.push(r);const selected=bagSelected?.where===where&&bagSelected.i===i;
+     fr(bx,by,112,58,t?'#273a36':'#141e1b');sr(bx+.5,by+.5,111,57,selected?'#ffe45c':t?tCol(t.text):'#3c514a',selected?2:1);
+     sf(10);ft(String(i+1),bx+6,by+10,'#81968a');
+     if(t){sf(15,'bold');ft(t.text,bx+6,by+29,tCol(t.text));sf(11);const info=t.dur!=null?t.dur+'/'+t.max:t.text==='repair'?(t.uses??3)+'/3':t.q?M.round(t.q*100)+'%':'';
+       ft(info,bx+6,by+46,'#a8c9b4');const el=RUNES.find(q=>q.k===t.element);if(el)ft(el.n,bx+90,by+11,el.c);}
+   }
+ };
+ sf(14);ft('収納',x+18,y+54,'#a7c8b6');drawSlots(backpackSlots,'bag',y+68);
+ const handY=y+68+max(3,cil(backpackSlots.length/5))*66+22;
+ sf(14);ft('手持ち 1〜5',x+18,handY-12,'#a7c8b6');drawSlots(tls,'hand',handY);
+ sf(12);ft('左クリック: 選択 → 移動 / 入替   右クリックまたはG: 落とす   B / Esc: 閉じる',x+18,y+h-24,'#a0b7a8');
+}
 function hurtP(d,fx,frc){
   if(P.god||(P.inv>0&&!frc))return;if(!frc)P.inv=1.25;sfx('hurt');
   let rem=d;
@@ -1276,11 +1362,11 @@ function hurtP(d,fx,frc){
     if(ui!=='none'&&ui!=='pause'&&ui!=='chat'){ui='none';cObj=null;actMap=null;}
     const[dx,dy]=ctr(P);let drpN=0;
     for(const k in inv){const n=inv[k]||0;if(n>0){drpN+=n;for(let i=0;i<n;i++){const ox=dx+(rnd()-.5)*.6;if(isGuest())mpSend({t:'drop_back',d:{k:'let',key:k,ttl:300},x:ox,y:dy});else drps.push(mkDrp(ox,dy,{k:'let',key:k,ttl:300}));}inv[k]=0;}}
-    for(let i=0;i<tls.length;i++)tls[i]=null;held=-1;lHeld=0;
+    const toolN=dropAllTools(dx,dy);
     const rp=respawnPoint(),ry=rp.y;hookAnchor=null;liftRide=null;localWeaponFX=null;nextSwingVisual=0;
     Object.assign(P,{hp:MHP,sp:0,maxSp:0,x:rp.x,y:ry,vx0:rp.x,vy0:ry,sm:0,sdCd:0,vx:0,vy:0,stn:0,sImm:0,brn:0,fcT:0,inv:2,fallTop:null});
     cInit=0;
-    say(drpN>0?`やられた! 復活地点で復活します(ツール消失・文字${drpN}個ドロップ・5分で消失・◎保持)`:'やられた! 復活地点で復活します(ツール消失・◎保持)');
+    say(`復活地点で復活！ ツール${toolN}個・文字${drpN}個を落としました（◎保持）`);
   }
     if(!isGuest())saveGame(1);
 }
@@ -1713,7 +1799,7 @@ function updDrps(dt){
   if(isGuest()){
     for(const d of drps){
       d.age=(d.age||0)+dt;
-      if(!d._req&&d.age>.5&&hyp(d.x-px,d.y-py)<1.3){d._req=1;mpSend({t:'pick_drp',id:d.id});}
+      if(!d._req&&d.age>(d.pickupAfter??.5)&&hyp(d.x-px,d.y-py)<1.3&&(d.k!=='tl'||tls.includes(null))){d._req=1;mpSend({t:'pick_drp',id:d.id});}
     }
     return;
   }
@@ -1721,7 +1807,7 @@ function updDrps(dt){
     const d=drps[i];d.age+=dt;if(d.ttl&&d.age>=d.ttl){drps.splice(i,1);continue;}d.vy=min(d.vy+GRV*dt,20);const nx=d.x+d.vx*dt,ny=d.y+d.vy*dt;
     if(isSol(flr(nx),flr(d.y)))d.vx*=-.3;else d.x=nx;
     if(isSol(flr(d.x),flr(ny+.2))){d.vy=0;d.vx*=max(0,1-8*dt);}else d.y=ny;
-    if(d.age<=.5||hyp(d.x-px,d.y-py)>=1.3)continue;
+    if(d.age<=(d.pickupAfter??.5)||hyp(d.x-px,d.y-py)>=1.3)continue;
     if(d.k==='coin'){const a=d.a||1;coins+=a;pc+=a;drps.splice(i,1);continue;}
     let ok=0;
     if(d.k==='let')ok=addLet(d.key,1)>0;
@@ -1776,10 +1862,32 @@ function expl(b){
   if(isHost()&&MP.connected){mpTileChg(chg);mpSend({t:'fx_evt',sfx:'boom',exp:ex});}
   if(g)say(`爆破: ${g} 文字が落ちた(近づいて拾う)`);
 }
-function thrLt(){const[px,py]=ctr(P),vx=clp((mwx-px*CW)/CW*1.2,-8,8),vy=clp((mwy-py*CH)/CH*1.2,-8,8)-2;sfx('throw');if(isGuest())mpSend({t:'lamp',x:px,y:py,vx,vy});else lmps.push({x:px,y:py,vx,vy});tls[held]=null;held=-1;say('light を置きました(R で拾えます)');}
-function updLmps(dt){for(const l of lmps){stpThr(l,.25,.3,8,dt);if(abs(l.vx)<.05)l.vx=0;}}
+function mountLampAt(tx,ty,wx,wy,p=P){
+ if(!inB(tx,ty)||!isSol(tx,ty)||hyp(tx+.5-p.x-p.w/2,ty+.5-p.y-p.h/2)>3.5)return null;
+ const faces=D4.map(([dx,dy])=>({dx,dy,x:tx+.5+dx*.68,y:ty+.5+dy*.68})).filter(a=>!isSol(tx+a.dx,ty+a.dy));
+ faces.sort((a,b)=>hyp(a.x-wx,a.y-wy)-hyp(b.x-wx,b.y-wy));
+ const a=faces[0];if(!a)return null;
+ if(lmps.some(l=>l.mount&&l.mount.x===tx&&l.mount.y===ty&&l.mount.dx===a.dx&&l.mount.dy===a.dy))return null;
+ return{x:a.x,y:a.y,vx:0,vy:0,mount:{x:tx,y:ty,dx:a.dx,dy:a.dy}};
+}
+function addLamp(l){const a={...l,id:MP.drpSeq++};lmps.push(a);return a;}
+function thrLt(){
+ const t=hTool(),[px,py]=ctr(P),wx=mwx/CW,wy=mwy/CH,tx=flr(wx),ty=flr(wy);
+ const mounted=mountLampAt(tx,ty,wx,wy);
+ if(inB(tx,ty)&&isSol(tx,ty)&&!mounted)return say('壁の露出した面を3マス以内で指定してください');
+ const l=mounted||{x:px,y:py,vx:clp((wx-px)*1.2,-8,8),vy:clp((wy-py)*1.2,-8,8)-2};
+ l.tl=serTl(t);
+ if(isGuest())mpSend({t:'lamp',...l});else addLamp(l);
+ consumeTool(t);sfx('throw');say(mounted?'light を壁に設置しました（Rで回収）':'light を投げました（Rで回収）');if(!isGuest())saveGame(1);
+}
+function updLmps(dt){
+ for(const l of lmps){
+   if(l.mount){const a=l.mount;if(isSol(a.x,a.y)&&!isSol(a.x+a.dx,a.y+a.dy))continue;delete l.mount;l.vx=0;l.vy=0;}
+   stpThr(l,.25,.3,8,dt);if(abs(l.vx)<.05)l.vx=0;
+ }
+}
 function nearLt(){const[px,py]=ctr(P);let b=-1,bd=2.2;lmps.forEach((l,i)=>{const d=hyp(l.x-px,l.y-py);if(d<bd){bd=d;b=i;}});return b;}
-function pickLt(){const b=nearLt();if(b<0){say('近くに light がありません');return sfx('error');}const sl=tls.findIndex(t=>!t);if(sl<0){say('空きのツール枠がありません');return sfx('error');}if(isGuest()){mpSend({t:'pick_lamp',idx:b});return;}lmps.splice(b,1);tls[sl]={text:'light'};held=lHeld=sl;sfx('equip');say('light を拾いました');}
+function pickLt(){const b=nearLt();if(b<0){say('近くに light がありません');return sfx('error');}const sl=tls.findIndex(t=>!t);if(sl<0){say('手持ち5枠が満杯です');return sfx('error');}const l=lmps[b];if(isGuest()){if(lampPickupPending)return;lampPickupPending=true;mpSend({t:'pick_lamp',id:l.id,idx:b,x:l.x,y:l.y});return;}lmps.splice(b,1);tls[sl]=l.tl?desTl(l.tl):mkTool('light');held=lHeld=sl;sfx('equip');say('light を拾いました');saveGame(1);}
 function mapBnd(t){const s=t.mSz||M.round(60*(t.m||1)),h=flr(s/2);return{s,x0:t.mCx-h,x1:t.mCx+s-h-1,y0:t.mCy-h,y1:t.mCy+s-h-1};}
 const mapLOS=(x0,y0,tx,ty)=>rayClr(x0,y0,tx+.5,ty+.5,6,1,(cx,cy)=>(cx!==tx||cy!==ty)&&isSol(cx,cy));
 const clsMap=(x,y)=>x<0||x>=W||y<0?1:y>=H||(ter[x][y]&&!bed[x][y])?3:bed[x][y]?4:objg[x][y]?.sol?5:y<GY?1:2;
@@ -2045,7 +2153,7 @@ function updObjs(dt){
 }
 function nearCont(){const a=aimCell(),[px,py]=ctr(P);let b=null,bd=3.3;for(const o of objs){if(!isCont(o.tp))continue;const d=hyp(o.x+.5-px,o.y+.5-py)-(a&&a[0]===o.x&&a[1]===o.y?1:0);if(d<bd){bd=d;b=o;}}return b;}
 function takeCont(i){const o=cObj,it=o?.it[i];if(!it)return;if(it.k==='tl'){if(tls.findIndex(x=>!x)<0){say('空きのツール枠がありません');return sfx('error');}}else{if(rInv[it.r]>=CAP){say('その元素は満杯です');return sfx('error');}}if(isGuest()){mpSend({t:'cont_op',x:o.x,y:o.y,op:'take',i});return;}if(it.k==='tl')giveTl(it.tl);else rInv[it.r]++;o.it.splice(i,1);cSel=clp(cSel,0,4);refObj(o);mpSyncObjs();sfx('equip');saveGame(1);}
-function putTlCont(i){const o=cObj;if(!o)return;if(i>=tls.length||!tls[i]){say('その枠は空です');return sfx('error');}if(o.it.length>=5){say('いっぱいです(最大 5)');return sfx('error');}if(o.tp==='craft'&&tls[i].text==='craft')return say('craft の中に craft は入れられません');if(isGuest()){mpSend({t:'cont_op',x:o.x,y:o.y,op:'put_tl',sl:i,tl:deepC(tls[i])});return;}const ins=tls[i];if(o.tp==='craft'&&ins.text==='wall'&&ins.dur!=null)ins.dur=max(0,ins.dur-1);o.it.push({k:'tl',tl:ins});if(held===i)held=-1;tls[i]=null;cSel=clp(cSel,0,4);refObj(o);mpSyncObjs();sfx('equip');saveGame(1);}
+function putTlCont(i){const o=cObj;if(!o)return;if(i>=tls.length||!tls[i]){say('その枠は空です');return sfx('error');}if(o.it.length>=5){say('いっぱいです(最大 5)');return sfx('error');}if(o.tp==='craft'&&tls[i].text==='craft')return say('craft の中に craft は入れられません');if(isGuest()){mpSend({t:'cont_op',x:o.x,y:o.y,op:'put_tl',sl:i,tl:serTl(tls[i])});return;}const ins=tls[i];if(o.tp==='craft'&&ins.text==='wall'&&ins.dur!=null)ins.dur=max(0,ins.dur-1);o.it.push({k:'tl',tl:ins});if(held===i)held=-1;tls[i]=null;cSel=clp(cSel,0,4);refObj(o);mpSyncObjs();sfx('equip');saveGame(1);}
 function putRnCont(rk){const o=cObj;if(!o)return;if(o.tp!=='craft'){say('chest にはツールだけ入れられます');return sfx('error');}const r=RUNES.find(q=>q.k===rk);if(!r||rInv[r.k]<=0){say(`${r?.n||''}の元素がありません`);return sfx('error');}if(o.it.length>=5){say('いっぱいです(最大 5)');return sfx('error');}if(isGuest()){mpSend({t:'cont_op',x:o.x,y:o.y,op:'put_rn',rk});return;}rInv[r.k]--;o.it.push({k:'rn',r:r.k});cSel=clp(cSel,0,4);refObj(o);mpSyncObjs();sfx('equip');saveGame(1);}
 function contKey(e){
   const o=cObj;if(!o){ui='none';return;}const c=e.code;
@@ -2155,7 +2263,7 @@ function updVis(dt,sl){
 }
 const tPh=()=>{const h=gHour();return h>=7&&h<17?'day':(h>=5&&h<7)||(h>=17&&h<19)?'twi':'ng';};
 const h2r=h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)],mRGB=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t],rgbS=c=>`rgb(${M.round(c[0])},${M.round(c[1])},${M.round(c[2])})`,sm01=t=>{t=clp(t,0,1);return t*t*(3-2*t);};
-const SKD=['#6faefc','#a8d8ff','#eaf6ff'].map(h2r),SKT=['#4a4d9f','#ff8f42','#ffe3a6'].map(h2r),SKN=['#000000','#000000','#04060c'].map(h2r);
+const SKD=['#6faefc','#a8d8ff','#eaf6ff'].map(h2r),SKT=['#4a4d9f','#ff8f42','#ffe3a6'].map(h2r),SKN=['#000000','#010105','#02030a'].map(h2r);
 function skySt(h){let A,B,t;if(h<4.5||h>=19.5)return SKN;if(h<6.5){A=SKN;B=SKT;t=(h-4.5)/2;}else if(h<8){A=SKT;B=SKD;t=(h-6.5)/1.5;}else if(h<16)return SKD;else if(h<17.5){A=SKD;B=SKT;t=(h-16)/1.5;}else{A=SKT;B=SKN;t=(h-17.5)/2;}return A.map((c,i)=>mRGB(c,B[i],sm01(t)));}
 const skyCol=()=>rgbS(skySt(gHour())[2]);
 function stpCol(st,d){if(d<=st[0][0])return st[0][1];for(let i=1;i<st.length;i++)if(d<=st[i][0])return mRGB(st[i-1][1],st[i][1],(d-st[i-1][0])/(st[i][0]-st[i-1][0]));return st[st.length-1][1];}
@@ -2506,7 +2614,7 @@ function drwActors(nw){
     else{const r=RUNES.find(q=>q.k===d.r);X.fillStyle=r.c+'44';X.beginPath();X.arc(dx,dy,12,0,7);X.fill();X.font=RF;ft(r.ch,dx,dy,r.c);}
   }
   for(const f of fbs){if(!onScreen(f.x,f.y))continue;X.fillStyle=f.bs?'rgba(255,95,20,.42)':'rgba(255,120,30,.3)';X.beginPath();X.arc(f.x*CW,f.y*CH,f.bs?16:12,0,7);X.fill();sf(f.bs?26:22,'bold');ft('*',f.x*CW,f.y*CH+5,f.bs?'#ff6b35':'#ff9a3c');}
-  for(const l of lmps){if(!onScreen(l.x,l.y))continue;const fl=lmpFlk(nw,l.x),f=1+(fl.f-.94)*5,lc=fl.c.map(M.round).join(',');X.fillStyle=`rgba(${lc},${.22*f})`;X.beginPath();X.arc(l.x*CW,l.y*CH,11*f,0,PI*2);X.fill();X.fillStyle=`rgb(${lc})`;X.beginPath();X.arc(l.x*CW,l.y*CH,4.5,0,PI*2);X.fill();}
+  for(const l of lmps){if(!onScreen(l.x,l.y))continue;const fl=lmpFlk(nw,l.x),f=1+(fl.f-.94)*5,lc=fl.c.map(M.round).join(',');if(l.mount){const a=l.mount;X.strokeStyle='#a58b65';X.lineWidth=2;X.beginPath();X.moveTo((a.x+.5+a.dx*.48)*CW,(a.y+.5+a.dy*.48)*CH);X.lineTo(l.x*CW,l.y*CH);X.stroke();}X.fillStyle=`rgba(${lc},${.22*f})`;X.beginPath();X.arc(l.x*CW,l.y*CH,11*f,0,PI*2);X.fill();X.fillStyle=`rgb(${lc})`;X.beginPath();X.arc(l.x*CW,l.y*CH,4.5,0,PI*2);X.fill();}
   X.restore();X.font=WF;
   for(const b of bmbs){if(!onScreen(b.x,b.y))continue;ft('●',b.x*CW,b.y*CH,flr(nw/150)%2?'#f55':'#fa5');X.save();sf(14);ft(String(cil(b.t)),b.x*CW,b.y*CH-20,'#fff');X.restore();}
   for(const ex of exps){const k=ex.t/ex.mx;X.fillStyle=`rgba(255,140,0,${.55*k})`;X.beginPath();X.arc(ex.x*CW,ex.y*CH,ex.R*(1.1-.3*k),0,PI*2);X.fill();}
@@ -2638,6 +2746,7 @@ function carve(sx,sy,r){
   if(!lightMask){lightMask=document.createElement('canvas');lightMask.width=lightMask.height=256;const c=lightMask.getContext('2d'),g=c.createRadialGradient(128,128,0,128,128,128);g.addColorStop(0,'rgba(0,0,0,1)');g.addColorStop(.5,'rgba(0,0,0,1)');g.addColorStop(1,'rgba(0,0,0,0)');c.fillStyle=g;c.fillRect(0,0,256,256);}
   D.drawImage(lightMask,sx-rx,sy-ry,rx*2,ry*2);
 }
+const nightAmount=()=>1-sm01(clp((sunC-MN)/(1-MN),0,1));
 function drwDark(nw){
   const px=(P.vx0+P.w/2)*CW-cOx,py=(P.vy0+P.h/2)*CH-cOy;
   const rx=hasRem()?(R.vx0+R.w/2)*CW-cOx:0,ry=hasRem()?(R.vy0+R.h/2)*CH-cOy:0;
@@ -2646,11 +2755,12 @@ function drwDark(nw){
   D.fillStyle=rgbS([10*sT,3*dT*(1-sT)+20*sT,14*dT*(1-sT)+36*sT]);D.fillRect(0,0,CVW,GH);
   D.globalCompositeOperation='destination-out';
   const sF=max(sVis,skyH,hasRem()?max(R.sVis||0,R.skyH||0):0),sB=GY*CH-cOy;if(sB>0&&sF>.003){D.globalAlpha=sF;D.fillStyle='#000';pixelRect(D,darkScale,0,0,CVW,min(GH,sB));}
-  D.globalAlpha=BR;carve(px,py,P.god?max(ltR,14):ltR);
-  const ah=hyp(aeX,aeY);if(ah>.02){D.globalAlpha=AA*clp(ah/(AS*.5),0,1);carve(px+aeX*CW,py+aeY*CH,ltR*1.5);}
+  const night=nightAmount(),carried=tls.some(t=>t?.text==='light');
+  D.globalAlpha=BR*(carried||P.god?1:1-.30*night*surf);carve(px,py,P.god?max(ltR,14):ltR);
+  const ah=hyp(aeX,aeY);if(ah>.02){D.globalAlpha=AA*clp(ah/(AS*.5),0,1)*(carried?1:1-.35*night*surf);carve(px+aeX*CW,py+aeY*CH,ltR*1.5);}
   if(hasRem()){
     const rLt=R.god?max(R.ltR||DR,14):(R.ltR||DR);
-    D.globalAlpha=BR;carve(rx,ry,rLt);
+    D.globalAlpha=BR*(R.carryLight||R.god?1:1-.30*night*(R.surf||0));carve(rx,ry,rLt);
     const rah=hyp(R.aeX||0,R.aeY||0);if(rah>.02){D.globalAlpha=AA*clp(rah/(AS*.5),0,1);carve(rx+R.aeX*CW,ry+R.aeY*CH,rLt*1.5);}
     if(R.tl?.text==='howkeye'){const rmx=R.mwx-cOx,rmy=R.mwy-cOy;if(hyp(rmx-rx,rmy-ry)<20*CW){D.globalAlpha=1;carve(rmx,rmy,3.5);}}
   }
@@ -2659,17 +2769,17 @@ function drwDark(nw){
   for(const o of objs)if(o.lt)carve((o.x+.5)*CW-cOx,(o.y+.5)*CH-cOy,o.lt*(.95+.05*sin(nw/90+o.x)));
   if(hIs('howkeye')&&ui==='none'&&hyp(mx-px,my-py)<20*CW)carve(mx,my,3.5);
   for(const l of lmps)carve(l.x*CW-cOx,l.y*CH-cOy,LR*lmpFlk(nw,l.x).f);
-  const sunB=MNB+(1-MNB)*sunC,sGt=max(sVis,surf,skyH,hasRem()?max(R.sVis||0,R.surf||0,R.skyH||0):0),sTn=[];
+  const sunB=(MNB+(1-MNB)*sunC)*(1-.45*night),sGt=max(sVis,surf,skyH,hasRem()?max(R.sVis||0,R.surf||0,R.skyH||0):0),sTn=[];
   const cx0=max(0,flr(cOx/CW)-1),cx1=min(W-1,flr(cOx/CW)+VW+1),cy0=max(GY,flr(cOy/CH)-1),cy1=min(H-1,flr(cOy/CH)+VH+2),[pcx,pcy]=ctr(P);
   const rcx=hasRem()?R.x+R.w/2:0,rcy=hasRem()?R.y+R.h/2:0;D.fillStyle='#000';
   for(let y=cy0;y<=cy1;y++)for(let x=cx0;x<=cx1;x++){
     if(isSurfaceSky(x,y))continue;
     const isB=brnC.has(y*W+x),lf=isB?cFixL:cSunL;let L=lf(x,y);
-    const sK=sF*clp(1-(y-GY)/4,0,1);
+    const sK=sF*clp(1-(y-GY)/4,0,1)*(1-.5*night);
     let dist=hyp(x+.5-pcx,y+.5-pcy);if(hasRem())dist=min(dist,hyp(x+.5-rcx,y+.5-rcy));
     const dF=clp(1-dist/18,0,1);
     if(L>0&&til[x][y]===' '&&!objg[x][y]?.sol&&!isB){const a=sunLOS(x,y)?max(sK,dF**3):sK;if(a>.003){D.globalAlpha=a;pixelRect(D,darkScale,x*CW-cOx,y*CH-cOy,CW,CH);}continue;}
-    if(L<=0&&resMode!=='auto')L=shBleed(x,y,lf,isB);const am=y-GY<SA.length?SA[y-GY]:0;if(am>L)L=am;if(L<.01)continue;
+    if(L<=0&&resMode!=='auto')L=shBleed(x,y,lf,isB);const am=y-GY<SA.length?SA[y-GY]*(1-.55*night):0;if(am>L)L=am;if(L<.01)continue;
     const ln=clp(L*(isB?1:sunB)*(sGt>=1||sunLOS(x,y)?1:sGt)*1.2,0,1);if(ln<.01)continue;
     let a=min(BR,M.pow(ln,LG));if(isB&&(a*=max(sK,dF**3))<.003)continue;
     if(resMode!=='auto')sTn.push([x*CW-cOx,y*CH-cOy,a*.16*(isB?1:sunC),isB]);D.globalAlpha=a;pixelRect(D,darkScale,x*CW-cOx,y*CH-cOy,CW,CH);
@@ -2688,6 +2798,21 @@ function drwDark(nw){
   if(br&&bossRevealed){const bx0=br.x0*CW-cOx,by0=br.y0*CH-cOy,bw=(br.x1-br.x0+1)*CW,bh=(br.y1-br.y0+1)*CH,mg=X.createLinearGradient(0,by0,0,by0+bh);mg.addColorStop(0,'rgba(120,25,35,.04)');mg.addColorStop(.75,'rgba(190,45,20,.08)');mg.addColorStop(1,'rgba(255,85,25,.2)');fr(bx0,by0,bw,bh,mg);}
   X.restore();
   if(sealBoss)fr(br.x0*CW-cOx,br.y0*CH-cOy,(br.x1-br.x0+1)*CW,(br.y1-br.y0+1)*CH,'#000');
+  drawWarmSky(nw,cx0,cx1,night,px,py,rx,ry,carried);
+}
+let warmSkyMask=null;
+function drawWarmSky(nw,x0,x1,night,px,py,rx,ry,carried){
+ if(night<.02)return;
+ const lights=[];
+ if(carried)lights.push([px,py,5.5,.48]);
+ if(hasRem()&&R.carryLight)lights.push([rx,ry,5.5,.48]);
+ for(const l of lmps)if(onScreen(l.x,l.y,6))lights.push([l.x*CW-cOx,l.y*CH-cOy,4.5,.32]);
+ if(!lights.length)return;
+ if(!warmSkyMask){warmSkyMask=document.createElement('canvas');warmSkyMask.width=warmSkyMask.height=128;const c=warmSkyMask.getContext('2d'),g=c.createRadialGradient(64,64,0,64,64,64);
+ g.addColorStop(0,'rgba(255,224,125,0.9)');g.addColorStop(.32,'rgba(255,177,75,0.66)');g.addColorStop(.68,'rgba(241,112,32,0.28)');g.addColorStop(1,'rgba(241,112,32,0)');c.fillStyle=g;c.fillRect(0,0,128,128);}
+ X.save();surfacePath(X,x0,x1,false,resScale);X.clip();X.globalCompositeOperation='screen';
+ for(const [x,y,r,a]of lights){const rw=r*CW,rh=r*CH;if(x+rw<0||x-rw>CVW||y+rh<0||y-rh>GH)continue;X.globalAlpha=a*night*(.97+.03*sin(nw/180+x));X.drawImage(warmSkyMask,x-rw,y-rh,rw*2,rh*2);}
+ X.restore();
 }
 function mGly(ch,f){const k=ch+'|'+f;if(gCch.has(k))return gCch.get(k);X.save();X.font=f;X.textAlign='left';X.textBaseline='alphabetic';const m=X.measureText(ch),l=m.actualBoundingBoxLeft||0,r=m.actualBoundingBoxRight||m.width||16,a=m.actualBoundingBoxAscent||21,d=m.actualBoundingBoxDescent||0;X.restore();const res={cx:(r-l)/2,cy:(d-a)/2,len:a+d};gCch.set(k,res);return res;}
 const tMet=()=>mGly('T',`bold 30px ${MF}`),gMet=()=>mGly('「',`30px ${MF}`);
@@ -2869,7 +2994,7 @@ function drwHud(nw){
     :tl?.text==='sword'?['#7ef',`sword: 左クリックで斬撃 / 威力 ${pAtk()} (広いリーチ) / [Q] しまう`]
     :tl?.text==='gun'?['#8af',`gun: 右クリックで発射 / 威力 ${max(1,M.round(P.atk*tl.m))} / [Q] しまう`]
     :tl?.text==='bomb'?['#f88','bomb: 右クリックで投げる(使い切り) / [Q] しまう']
-    :tl?.text==='light'?['#fd5',`light: 半径 ${LRP} マス照明 / 右クリックで置く(R で回収) / [Q] しまう`]
+    :tl?.text==='light'?['#fd5',`light: 壁を右クリックで設置 / 空中は投げる / Rで回収`]
     :tl?.text==='sheild'?['#3b9eff',`sheild: 右クリックで展開し SP +${M.round(10*(tl.m||1))} を付与(青ゲージ) / [Q] しまう`]
     :tl?.text==='pick'?['#c9a06a',`pick: 表層 ${(DGP/tl.m).toFixed(2)} 秒〜(深い土ほど延長 / 素手 ${DGH} 秒〜) / [Q] しまう`]
     :['#9e9','[E] ツール作成'];
@@ -2882,7 +3007,7 @@ function drwHud(nw){
   sf(12);ft('文字: 白=コモン 緑=アンコモン(各最大16)',fx+10,GH+62,'#6a8');
   const cW=CVW/13;sf(16,'bold');
   for(let i=0;i<26;i++){const ch=chr(97+i),n=inv[ch],u=inv[ch.toUpperCase()],cx=12+(i%13)*cW,cy=GH+84+flr(i/13)*21;ft(ch,cx,cy,'#bcd');ft(String(n),cx+14,cy,n>0?(n>=CAP?'#ffe45c':'#fff'):'#667');ft(String(u),cx+36,cy,u>0?(u>=CAP?'#ffe45c':'#4dff5e'):'#2f6a36');}
-  hudR=[];const yM=GH+152,sX=68,aW=CVW-12-sX,gp=tls.length>6?8:12;sf(13);ft('TOOLS',12,yM,'#8c8');sf(15);const cwB=X.measureText('m').width;
+  hudR=[];const yM=GH+152,sX=68,aW=CVW-12-sX,gp=tls.length>6?8:12;sf(13);const br=bagHudRect();drwBtn(br.x,br.y,br.w,br.h,'B:袋',{st:backpackSlots.length?'#8c8':'#46584e',c:backpackSlots.length?'#bfe7c8':'#76877d'});sf(15);const cwB=X.measureText('m').width;
   const rW=tls.map(t=>max((t?t.text.length:1)*cwB+14,52)),tR=rW.reduce((a,b)=>a+b,0)+gp*max(0,tls.length-1),sc=tR>aW?aW/tR:1,fSz=max(11,flr(15*sc));let x=sX;
   tls.forEach((t,i)=>{
     const tx=t?t.text:'',sl=i===held,kc=t?tCol(t.text):'#384c54';
@@ -2893,7 +3018,7 @@ function drwHud(nw){
     if(t){const ox=x+max(5,(bW-tx.length*cw)/2);if(t.rr?.length===tx.length)[...tx].forEach((c,ci)=>ft(c,ox+ci*cw,yM+1,t.rr[ci]?'#4dff5e':kc));else ft(tx,ox,yM+1,kc);}
     hudR.push({x,y:yM-18,w:bW,h:36,i});if(t?.dur!=null){sf(11);ft(`${t.dur}/${t.max}`,x,yM+24,t.dur/t.max<.25?'#ff6b6b':'#9ac4a8');}else if(t?.text==='repair'){sf(11);ft((t.uses??3)+'/3',x,yM+24,'#9ac4a8');}if(t?.element){const r=RUNES.find(q=>q.k===t.element);if(r){sf(11);ft(r.n,x+bW-12,yM-23,r.c);}}x+=bW+gp;
   });
-  sf(13);ft('[E] ツール作成   [F] チェスト / クラフト / 扉',12,GH+214,'#9e9');X.save();X.textAlign='right';ft((fps||'--')+' FPS / P95 '+(frameP95||'--')+'ms / CPU '+workMs+'ms / '+resScale+'x',CVW-12,GH+214,fps&&fps<40?'#ffb477':'#9ce4a7');X.restore();
+  sf(13);ft('[E] 作成  [F] 操作  [B] 収納  [G] 落とす',12,GH+214,'#9e9');X.save();X.textAlign='right';ft((fps||'--')+' FPS / P95 '+(frameP95||'--')+'ms / CPU '+workMs+'ms / '+resScale+'x',CVW-12,GH+214,fps&&fps<40?'#ffb477':'#9ce4a7');X.restore();
 }
 function drwMap(nw){
   const t=actMap||hTool();if(!t||t.text!=='map'||!t.mInit||!t.mDat){ui='none';actMap=null;return;}
@@ -3120,7 +3245,7 @@ function draw(nw){
   X.save();sf(20,'bold');for(const f of flts){X.globalAlpha=max(0,f.tm/f.mx);ft(f.t,f.x,f.y,f.c);}X.restore();X.restore();
   drwHaze();drwDark(nw);if(sFlsh>0)fr(0,0,CVW,GH,`rgba(255,220,160,${sFlsh*.75})`);
   drwBubbles();drwRemInd();drwMpHud();drwTimeHud();drwBossBar();drwZetaBar();drwDayBanner();drwHud(nw);drwClear(nw);
-  const dU={edit:drwEdit,cont:drwCont,map:()=>drwMap(nw),cmd:drwCmd,door:drwDoor,utility:drawUtility}[ui];if(dU)dU();
+  const dU={edit:drwEdit,cont:drwCont,map:()=>drwMap(nw),cmd:drwCmd,door:drwDoor,utility:drawUtility,backpack:drawBackpack}[ui];if(dU)dU();
   X.textAlign='center';X.textBaseline='middle';X.lineWidth=1;
   [[HELP_B,'説明書を見る',helpOpen||hitR(mx,my,HELP_B),12,'bold','"Hiragino Kaku Gothic ProN","Meiryo",monospace'],[FS_B,'⛶',isFS()||hitR(mx,my,FS_B),14,'',UF],[PS_B,paused?'▶':'⏸',paused||hitR(mx,my,PS_B),14,'',UF]].forEach(([r,ch,hi,sz,wt,fm])=>{fr(r.x,r.y,r.w,r.h,'rgba(8,14,20,.82)');sf(sz,wt,fm);sr(r.x+.5,r.y+.5,r.w,r.h,hi?'#ffe45c':'#8a8');ft(ch,r.x+r.w/2+.5,r.y+r.h/2+1,hi?'#ffe45c':'#cfc');});
   if(saveToast>0&&ui!=='pause'){X.save();X.globalAlpha=min(1,saveToast);sf(12,'bold');X.textAlign='right';X.textBaseline='middle';fr(CVW-96,GH-26,88,20,'rgba(8,20,14,.84)');sr(CVW-95.5,GH-25.5,87,19,'#6f6',1);ft('✓ SAVED',CVW-16,GH-15.5,'#6f6');X.restore();}
