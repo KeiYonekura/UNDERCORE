@@ -32,6 +32,16 @@ kbd{background:#16241d;border:1px solid #4a8564;border-bottom-width:2px;border-r
 .intro-hdr{position:relative}
 #introCloseBtn{display:none;position:absolute;top:50%;right:14px;transform:translateY(-50%);background:#16241d;color:#ffe45c;border:1px solid #6f6;border-radius:6px;padding:6px 14px;font-family:inherit;font-size:13px;font-weight:bold;cursor:pointer}
 #introCloseBtn:hover{background:#244732;box-shadow:0 0 12px rgba(255,228,92,.35)}
+#savePicker{width:min(92vw,560px);max-height:85vh;overflow:auto;box-sizing:border-box;background:#111c18;color:#d9e9df;border:1px solid #537963;border-radius:8px;padding:24px;font:14px "Courier New","Meiryo",monospace;box-shadow:0 15px 60px #000}
+#savePicker::backdrop{background:rgba(0,0,0,.8)}
+#savePicker h2{margin:0 0 8px;font-size:20px;color:#d9e9df}
+#savePicker p{font-size:12px;line-height:1.7;color:#a4b9aa}
+.saveSlot{padding:14px;margin:10px 0;border:1px solid #3a5146;border-radius:5px;background:#182721}
+.saveSlot.current{border-color:#a1cc9d}.saveSlot strong{color:#cde7d4}.saveSlot .meta{font-size:12px;color:#b4c9bb;margin:9px 0;line-height:1.6}
+#savePicker button{font:inherit;border:1px solid #658b73;background:#233b30;color:#d9e9df;border-radius:4px;padding:8px 14px;cursor:pointer;margin-right:6px}
+#savePicker button:hover:not(:disabled){background:#365b47}#savePicker button:disabled{opacity:.42;cursor:default}
+#savePicker .danger{border-color:#86544e;color:#edb0a5;background:#2b201e}
+#savePickerStatus{min-height:20px;color:#ffbd92;font-size:12px;margin:12px 0}
 </style></head><body><div id=introOverlay role=dialog aria-modal=true aria-label="UNDERCORE 簡易説明書">
   <div class=intro-inner>
     <div class=intro-hdr>
@@ -108,14 +118,14 @@ kbd{background:#16241d;border:1px solid #4a8564;border-bottom-width:2px;border-r
     <div class=intro-ftr>
       <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
         <button id=contBtn type=button style="display:none;background:linear-gradient(180deg,#1f4d66 0%,#123142 100%);color:#5ce1ff;border:2px solid #5ce1ff;border-radius:8px;padding:12px 28px;font-family:inherit;font-size:17px;font-weight:bold;cursor:pointer;letter-spacing:1px;box-shadow:0 0 18px rgba(92,225,255,.25)">▶ つづきから</button>
-        <button id=startBtn type=button>▶ ゲームスタート (Enter / Space)</button>
+        <button id=startBtn type=button>▶ セーブデータを選択 (Enter / Space)</button>
       </div>
       <div style="font-size:13px;color:#9ac4a8;margin:12px auto;max-width:650px">新ツール：E で作成、因子が必要な上位ツールあり。door / bed / elevator は設置して F、battery は elevator に右クリック、repair / portal / hook は装備して右クリック。beakon は地図に記録。元素は作成画面で選択できます。</div>
       <div style="font-size:13px;color:#9ac4a8;margin:10px auto">B: backpack収納 / G: 装備中のツールを落とす / lightは壁を右クリックして設置。死亡時は手持ち・収納のツールが落ちます。</div>
-      <div id=introHint class=intro-hint>ボタンを押すか Enter / Space キーで開始します</div>
+      <div id=introHint class=intro-hint>ボタンまたは Enter / Space でセーブデータを選択</div>
     </div>
   </div>
-</div><canvas id=c></canvas><div id=chatBox><span style="color:#5ce1ff;font-weight:bold;font-size:13px">💬 COMMENT</span><input id=chatIn maxlength=40 autocomplete=off placeholder="コメント入力 (Enter送信 / Esc取消)"></div><script>
+</div><dialog id="savePicker" aria-labelledby="savePickerTitle"><h2 id="savePickerTitle">セーブデータを選択</h2><p>各スロットは独立したワールドです。プレイ中は選択中のスロットに自動保存されます。</p><div id="savePickerList"></div><div id="savePickerStatus" role="status"></div><button id="savePickerClose" type="button">戻る</button></dialog><canvas id=c></canvas><div id=chatBox><span style="color:#5ce1ff;font-weight:bold;font-size:13px">💬 COMMENT</span><input id=chatIn maxlength=40 autocomplete=off placeholder="コメント入力 (Enter送信 / Esc取消)"></div><script>
 //CFG
 const M=Math,flr=M.floor,cil=M.ceil,rnd=M.random,abs=M.abs,hyp=M.hypot,sin=M.sin,cos=M.cos,min=M.min,max=M.max,PI=M.PI,chr=String.fromCharCode,nowMs=()=>performance.now();
 const GY=6,W=96,BAND=20,VW=32,VH=18,CW=24,CH=32,GH=VH*CH,HH=226,MSPD=7,ACC=70,GRV=24,JMP=10.5,DGH=1.65,DGP=.82;
@@ -801,8 +811,72 @@ function mpTick(dt){
 }
 
 //SAVE
-const SAVE_KEY='undercore_save_v1';
-let saveMeta=null,autoSaveT=30,saveToast=0;
+const SAVE_KEY='undercore_save_v1',SAVE_SLOT_COUNT=3;
+let activeSaveSlot=0,saveMeta=null,autoSaveT=30,saveToast=0,savePickerOpen=false,initialWorld=null;
+const slotKey=n=>n===1?SAVE_KEY:SAVE_KEY+'_slot_'+n;
+const validSlot=n=>Number.isInteger(n)&&n>=1&&n<=SAVE_SLOT_COUNT;
+function readSlot(n){
+  if(!validSlot(n))return{state:'error'};
+  try{const raw=localStorage.getItem(slotKey(n));if(raw===null)return{state:'empty'};
+    const d=JSON.parse(raw);if(!d||d.v!==1||!d.P||!d.band||!Number.isFinite(d.P.x)||!Number.isFinite(d.P.y)||!Number.isInteger(d.H)||d.H<=0||d.band.y0!==0||d.band.y1!==d.H)return{state:'invalid'};
+    return{state:'saved',data:d};
+  }catch{return{state:'error'};}
+}
+function slotMeta(d){
+  const day=flr(((d.gTime??10)+1e-7)/24),hr=(((d.gTime??10)%24)+24)%24,m=flr(hr*60+1e-4);
+  return{at:d.at||Date.now(),day,tm:`${String(flr(m/60)%24).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`,depth:max(0,flr(d.P.y-GY)),coins:d.coins||0};
+}
+function pickerStatus(msg){const el=document.getElementById('savePickerStatus');if(el)el.textContent=msg;}
+function renderSavePicker(){
+ const list=document.getElementById('savePickerList');if(!list)return;list.replaceChildren();
+ for(let n=1;n<=SAVE_SLOT_COUNT;n++){
+   const r=readSlot(n),current=started&&n===activeSaveSlot,card=document.createElement('section');card.className='saveSlot'+(current?' current':'');
+   const title=document.createElement('strong');title.textContent='SLOT '+n+(current?' — プレイ中':'');card.appendChild(title);
+   const meta=document.createElement('div');meta.className='meta';
+   if(r.state==='saved'){const m=slotMeta(r.data);meta.textContent=`Day${m.day} ${m.tm} / 深さ ${m.depth} / ◎${m.coins} / 保存 ${fmtSaveDate(m.at)}`;}
+   else meta.textContent=r.state==='empty'?'空きスロット':r.state==='invalid'?'読み込めないデータ（上書きしません）':'データを読み取れません（上書きしません）';
+   card.appendChild(meta);
+   const btn=(label,fn,disabled=false,danger=false)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=disabled;if(danger)b.className='danger';b.addEventListener('click',fn);card.appendChild(b);};
+   if(r.state==='saved')btn(current?'現在のデータ':'つづきから',()=>selectSaveSlot(n),current);
+   else if(r.state==='empty')btn('新規ゲーム',()=>selectSaveSlot(n),current);
+   if(r.state==='saved'||r.state==='invalid')btn('削除',()=>deleteSaveData(n),current,true);
+   list.appendChild(card);
+ }
+}
+function openSavePicker(){
+ if(mpActive()||MP.busy){say('二人プレイ終了後にセーブを切り替えてください');return sfx('error');}
+ if(savePickerOpen)return;
+ savePickerOpen=true;mDn=rDn=0;clrKeys();pickerStatus('');renderSavePicker();
+ const el=document.getElementById('savePicker');if(el&&!el.open)el.showModal();
+}
+function closeSavePicker(){
+ savePickerOpen=false;const el=document.getElementById('savePicker');if(el?.open)el.close();clrKeys();mDn=rDn=0;
+}
+function freshWorld(){
+ const v=vol,m=muted;
+ if(!initialWorld||!applySaveData(JSON.parse(initialWorld)))throw Error('initial world unavailable');
+ vol=v;muted=m;appVol();
+ H=0;rooms.length=0;bossRid=0;bossDoor=null;bossRevealed=0;ens=[];
+ for(let x=0;x<W;x++){ter[x]=[];til[x]=[];bed[x]=[];bWall[x]=[];rmAt[x]=[];rar[x]=[];sco[x]=[];objg[x]=[];}
+ ensDepth(GY+50);P.y=P.vy0=surfY[flr(P.x+P.w/2)]-P.h;invalidateLight();
+}
+function selectSaveSlot(n){
+ if(!validSlot(n)||mpActive()||MP.busy)return false;
+ if(started&&n===activeSaveSlot){closeSavePicker();return true;}
+ const r=readSlot(n);if(r.state!=='saved'&&r.state!=='empty'){pickerStatus('このデータは読み込めません。元のデータは保持しています。');return false;}
+ if(started&&!saveGame(1)){pickerStatus('現在のデータを保存できないため切り替えを中止しました。空き容量を確認してください。');return false;}
+ const backup=JSON.stringify(buildSaveData()),oldSlot=activeSaveSlot,wasStarted=started;
+ try{
+   if(r.state==='saved'){if(!applySaveData(r.data))throw Error('invalid save');}
+   else{freshWorld();localStorage.setItem(slotKey(n),JSON.stringify(buildSaveData()));}
+   activeSaveSlot=n;refreshSaveMeta();autoSaveT=30;saveToast=0;paused=0;ui='none';closeSavePicker();
+   if(!wasStarted)startGame();else{last=nowMs();trigDayBanner(gDay());cv.focus();}
+   say('SLOT '+n+' '+(r.state==='empty'?'新規ゲーム':'ロード完了'));return true;
+ }catch{
+   applySaveData(JSON.parse(backup));activeSaveSlot=oldSlot;refreshSaveMeta();
+   pickerStatus('ロード・新規保存に失敗しました。現在のデータは保持しています。ブラウザの保存容量を確認してください。');return false;
+ }
+}
 function serTl(t){if(!t)return null;const c={...t};if(c.mDat)c.mDat=rleEnc(Array.from(c.mDat));return c;}
 function desTl(t){if(!t)return null;const c={...t};if(typeof c.mDat==='string')c.mDat=new Uint8Array(rleDec(c.mDat,1));else if(Array.isArray(c.mDat))c.mDat=new Uint8Array(c.mDat);return c;}
 function serObj(o){return{...o,it:(o.it||[]).map(i=>i.k==='tl'?{k:'tl',tl:serTl(i.tl)}:{...i})};}
@@ -811,19 +885,8 @@ function serDrp(d){return d.k==='tl'?{...d,tl:serTl(d.tl)}:{...d};}
 function desDrp(d){return d.k==='tl'?{...d,tl:desTl(d.tl)}:{...d};}
 function fmtSaveDate(ts){const d=new Date(ts),p=n=>String(n).padStart(2,'0');return`${d.getMonth()+1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;}
 function refreshSaveMeta(){
-  saveMeta=null;
-  try{
-    const raw=localStorage.getItem(SAVE_KEY);if(!raw)return;
-    const d=JSON.parse(raw);if(!d||d.v!==1||!d.P)return;
-    const day=flr(((d.gTime??10)+1e-7)/24),hr=(((d.gTime??10)%24)+24)%24,m=flr(hr*60+1e-4);
-    const tm=`${String(flr(m/60)%24).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
-    saveMeta={at:d.at||Date.now(),day,tm,depth:max(0,flr((d.P.y||GY)-GY)),coins:d.coins||0};
-  }catch{saveMeta=null;}
-  const cb=document.getElementById('contBtn');
-  if(cb){
-    if(saveMeta&&!started){cb.style.display='inline-block';cb.textContent=`▶ つづきから (Day${saveMeta.day} ${saveMeta.tm} / ◎${saveMeta.coins})`;}
-    else cb.style.display='none';
-  }
+ const r=readSlot(activeSaveSlot);saveMeta=r.state==='saved'?slotMeta(r.data):null;
+ const cb=document.getElementById('contBtn');if(cb)cb.style.display='none';
 }
 function buildSaveData(){
   // Preserve reserved materials in saves until crafting is committed.
@@ -852,7 +915,7 @@ function applySaveData(d){
   lmps=d.lmps||[];bmbs=d.bmbs||[];exps=[];blts=d.blts||[];fbs=d.fbs||[];
   ens=activeEnemies(d.ens||[]);drps=(d.drps||[]).map(desDrp);stmps=[];embs=[];flts=[];
   burnB.clear();for(const[k,v]of(d.burnB||[]))burnB.set(k,v);
-  Object.assign(P,d.P,{respawn:d.P.respawn||null,vx0:d.P.x,vy0:d.P.y,sm:0,sdCd:0,lad:0,fallTop:null});
+  Object.assign(P,{gnd:0,chat:null,atk:1,aCd:0,gCd:0,muz:0,swg:0,stepUp:1},d.P,{respawn:d.P.respawn||null,vx0:d.P.x,vy0:d.P.y,sm:0,sdCd:0,lad:0,fallTop:null});
   for(const k in inv)inv[k]=0;if(d.inv)for(const k in d.inv)if(k in inv)inv[k]=d.inv[k];
   facs.length=0;facs.push(...(d.facs||[]));
   for(const k in rInv)rInv[k]=d.rInv?.[k]||0;
@@ -864,42 +927,28 @@ function applySaveData(d){
   MP.drpSeq=d.drpSeq||1;
   if(d.etTm)for(const k in d.etTm)if(ET[k])ET[k].tm=d.etTm[k];
   if(typeof d.vol==='number'){vol=clp(d.vol,0,1);muted=d.muted?1:0;appVol();}
-  digP=0;digC=null;edit=null;cObj=null;actMap=null;cInit=0;hookAnchor=null;liftRide=null;localWeaponFX=remoteWeaponFX=null;nextSwingVisual=0;invalidateLight();
+  digP=0;digC=null;edit=null;cObj=null;actMap=null;utility=null;cInit=0;camX=camY=cOx=cOy=cLift=cShk=0;surf=1;ltR=DR;rAmbId=rAmbC=rAmbT=skyH=aeX=aeY=0;sunC=sunLv(gHour());sVis=1;hookAnchor=null;liftRide=null;localWeaponFX=remoteWeaponFX=null;nextSwingVisual=0;invalidateLight();
   return 1;
 }
 function saveGame(silent=0){
+  if(!validSlot(activeSaveSlot))return 0;
   if(isGuest()){if(!silent){say('ゲスト参加中はセーブできません（終了後に実行してください）');sfx('error');}return 0;}
   try{
-    localStorage.setItem(SAVE_KEY,JSON.stringify(buildSaveData()));
+    localStorage.setItem(slotKey(activeSaveSlot),JSON.stringify(buildSaveData()));
     refreshSaveMeta();saveToast=2.2;autoSaveT=30;
-    if(!silent){sfx('craft');say('ローカルストレージにセーブしました！');}
+    if(!silent){sfx('craft');say('SLOT '+activeSaveSlot+' にセーブしました！');}
     return 1;
   }catch{
     if(!silent){say('ローカルストレージへのセーブに失敗しました');sfx('error');}
     return 0;
   }
 }
-function loadGame(fromStart=0){
-  if(mpActive()){say('二人プレイ終了後にロードしてください');return sfx('error');}
-  try{
-    const raw=localStorage.getItem(SAVE_KEY);
-    if(!raw){say('ローカルストレージにセーブデータがありません');return sfx('error');}
-    if(!applySaveData(JSON.parse(raw))){say('セーブデータが壊れています');return sfx('error');}
-    if(fromStart){startGame();}else{paused=0;ui='none';sfx('craft');}
-    say(`セーブデータをロードしました (Day${gDay()} ${fmtTime()})`);
-    return 1;
-  }catch{say('ロードに失敗しました');sfx('error');return 0;}
-}
-function deleteSaveData(){
-  try{
-    localStorage.removeItem(SAVE_KEY);
-    refreshSaveMeta();
-    sfx('clank');
-    say('ローカルストレージのセーブデータを削除しました');
-  }catch{
-    sfx('error');
-    say('セーブデータの削除に失敗しました');
-  }
+function loadGame(){openSavePicker();}
+function deleteSaveData(n){
+ if(!validSlot(n)||mpActive()||MP.busy||(started&&n===activeSaveSlot))return;
+ if(!window.confirm('SLOT '+n+' のデータを削除しますか？ 元に戻せません。'))return;
+ try{localStorage.removeItem(slotKey(n));refreshSaveMeta();renderSavePicker();pickerStatus('SLOT '+n+' を削除しました。');sfx('clank');}
+ catch{pickerStatus('削除に失敗しました。');sfx('error');}
 }
 function saveTick(dt){
   if(saveToast>0)saveToast=max(0,saveToast-dt);
@@ -978,7 +1027,7 @@ function clkPause(){
   else if(b.act==='res'){setResMode(b.val);}
   else if(b.act==='save'){saveGame(0);}
   else if(b.act==='load'){loadGame(0);}
-  else if(b.act==='del_save'){deleteSaveData();}
+  else if(b.act==='del_save'){openSavePicker();}
   else if(b.act==='resume'){tglPause();}
 }
 function movTool(d){if(held<0||!tls[held])return say('並べ替えたいツールを持ってから [ ] を押す');const j=held+d;if(j<0||j>=tls.length){say('これ以上そちらには移動できません');return sfx('error');}[tls[held],tls[j]]=[tls[j],tls[held]];held=lHeld=j;sfx('equip');}
@@ -1107,7 +1156,7 @@ function openHelp(){
   audInit();sfx('open');
 }
 function closeHelp(){
-  if(!started)return startGame();
+  if(!started)return openSavePicker();
   if(!helpOpen)return;
   helpOpen=0;
   sfx('ui');
@@ -1119,6 +1168,7 @@ function closeHelp(){
 }
 function startGame(){
   if(started)return closeHelp();
+  if(!validSlot(activeSaveSlot))return openSavePicker();
   started=1;helpOpen=0;
   if(helpHideTm){clearTimeout(helpHideTm);helpHideTm=null;}
   audInit();
@@ -1131,11 +1181,14 @@ function startGame(){
   trigDayBanner(lastAnnDay);
   cv.focus();
 }
-document.getElementById('startBtn')?.addEventListener('click',startGame);
-document.getElementById('contBtn')?.addEventListener('click',()=>loadGame(1));
+document.getElementById('startBtn')?.addEventListener('click',()=>started?closeHelp():openSavePicker());
+document.getElementById('contBtn')?.addEventListener('click',openSavePicker);
+document.getElementById('savePickerClose')?.addEventListener('click',closeSavePicker);
+document.getElementById('savePicker')?.addEventListener('cancel',e=>{e.preventDefault();closeSavePicker();});
 document.getElementById('introCloseBtn')?.addEventListener('click',closeHelp);
 refreshSaveMeta();
 addEventListener('keydown',e=>{
+  if(savePickerOpen)return;
   if(!started||helpOpen){
     if(e.code==='Enter'||e.code==='Space'||(started&&e.code==='Escape')){e.preventDefault();closeHelp();}
     return;
@@ -1164,7 +1217,7 @@ addEventListener('keyup',e=>{keys[e.code]=0;});
 function setM(e){const r=cv.getBoundingClientRect();mx=(e.clientX-r.left)/r.width*CVW;my=(e.clientY-r.top)/r.height*CVH;syncM();}
 addEventListener('mousemove',e=>{setM(e);if(bagDrag){if(ui!=='backpack'||(typeof e.buttons==='number'&&!(e.buttons&1)))cancelBagDrag();else moveBagDrag();}if(sld)setVolM();});
 addEventListener('mousedown',e=>{
-  if(!started||helpOpen)return;
+  if(savePickerOpen||!started||helpOpen)return;
   audInit();setM(e);
   if(!e.button&&cleared&&!clearHide&&clearT>=1.2&&hitR(mx,my,clrBtnR)){clearHide=1;sfx('ui');return;}
   if(!e.button&&hitR(mx,my,HELP_B))return openHelp();
@@ -1182,7 +1235,7 @@ addEventListener('mousedown',e=>{
 });
 addEventListener('mouseup',e=>{sld=0;if(!e.button){mDn=0;if(bagDrag){setM(e);finishBagDrag();}}if(e.button===2)rDn=0;});
 addEventListener('wheel',e=>{
-  if(!started||helpOpen)return;
+  if(savePickerOpen||!started||helpOpen)return;
   if(!e.deltaY)return;const d=e.deltaY>0?1:-1;
   if(ui==='none'&&!paused){e.preventDefault();cycTool(d);}
   else if(ui==='cont'){e.preventDefault();cSel=(cSel+d+5)%5;sfx('ui');}
@@ -3225,8 +3278,8 @@ function drwPause(){
   const sx=134,sy=180,sw=500,sh=58;
   fr(sx,sy,sw,sh,'rgba(12,22,18,.94)');sr(sx+.5,sy+.5,sw-1,sh-1,'#5a9e6f',1.5);
   sf(12,'bold');X.textAlign='left';
-  ft(saveMeta?`セーブ(LocalStorage): Day${saveMeta.day} ${saveMeta.tm} / ◎${saveMeta.coins} (${fmtSaveDate(saveMeta.at)})`:'セーブデータ(LocalStorage): なし（30秒ごと＋行動時に自動保存）',sx+12,sy+14,saveMeta?'#9fe8b8':'#899');
-  [['save','セーブ',140,'#ffe45c'],['load','ロード',140,'#6f6'],['del_save','データ削除',140,'#ff6b6b']].forEach(([act,lb,bw,col],i)=>{
+  ft(saveMeta?`SLOT ${activeSaveSlot}: Day${saveMeta.day} ${saveMeta.tm} / ◎${saveMeta.coins} (${fmtSaveDate(saveMeta.at)})`:`SLOT ${activeSaveSlot}: 未保存（自動保存あり）`,sx+12,sy+14,saveMeta?'#9fe8b8':'#899');
+  [['save','現在を保存',140,'#ffe45c'],['load','データ切替',140,'#6f6'],['del_save','データ管理',140,'#a9c9b6']].forEach(([act,lb,bw,col],i)=>{
     const bx=sx+12+i*168,by=sy+26,hov=hitR(mx,my,{x:bx,y:by,w:bw,h:24});
     drwBtn(bx,by,bw,24,lb,{st:hov?'#fff':col,c:col,fill:hov?'rgba(45,65,58,.95)':'rgba(20,30,28,.92)',lw:hov?2:1,fn:`bold 12px ${MF}`});
     MP.pBtns.push({x:bx,y:by,w:bw,h:24,act});
@@ -3328,7 +3381,7 @@ function draw(nw){
   if(saveToast>0&&ui!=='pause'){X.save();X.globalAlpha=min(1,saveToast);sf(12,'bold');X.textAlign='right';X.textBaseline='middle';fr(CVW-96,GH-26,88,20,'rgba(8,20,14,.84)');sr(CVW-95.5,GH-25.5,87,19,'#6f6',1);ft('✓ SAVED',CVW-16,GH-15.5,'#6f6');X.restore();}
   X.textAlign='left';if(ui==='pause')drwPause();
 }
-ensDepth(GY+50);P.y=P.vy0=surfY[flr(P.x+P.w/2)]-P.h;lastAnnDay=gDay();let last=nowMs();
+ensDepth(GY+50);P.y=P.vy0=surfY[flr(P.x+P.w/2)]-P.h;lastAnnDay=gDay();initialWorld=JSON.stringify(buildSaveData());let last=nowMs();
 function sampleFPS(nw,active,ms){
   if(!active||document.hidden){fpsFrames=0;fpsStart=0;fastWindows=0;frameTimes.length=0;workTotal=workCount=0;return;}
   if(!fpsStart){fpsStart=nw;fpsFrames=0;return;}
@@ -3362,7 +3415,7 @@ function drawInterpolated(nw,t){
 }
 function loop(nw){
   const ms=max(0,nw-last),dt=min(ms/1e3,.1);last=nw;
-  const active=started&&!helpOpen&&(!paused||mpActive())&&!document.hidden;
+  const active=started&&!helpOpen&&!savePickerOpen&&(!paused||mpActive())&&!document.hidden;
   const workStart=nowMs();sampleFPS(nw,active,ms);
   const current=captureView();
   if(!active||ms>250||!sameView(nextView,current)){simDebt=0;prevView=nextView=current;}
