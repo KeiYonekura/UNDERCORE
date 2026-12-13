@@ -2368,6 +2368,7 @@ function drwHaze(){const k=max(sVis,skyH)*.18;if(k<.01)return;const[r,g,b]=skySt
 const craftAccent=()=>({day:'#bd8d00',twi:'#a96f00',ng:'#a98a1c'}[tPh()]);
 
 //DRAW
+function grassAt(x,y){return inB(x,y)&&!!ter[x][y]&&til[x][y]!==' '&&y===surfY[x]&&!bed[x][y]&&!isSol(x,y-1);}
 function drwGrass(x,y,nw){const sw=sin(nw/1200+x*.3)*.8,bx=x*CW,gy=y*CH;X.save();X.strokeStyle='#75c45d';X.lineWidth=1;X.lineCap='round';X.beginPath();[[3,-4],[7,-6],[11,-4],[15,-7],[20,-5]].forEach(([px,h],i)=>{const d=sw*(.45+(i%3)*.25);X.moveTo(bx+px,gy+1);X.lineTo(bx+px+(i%2?d:-d),gy+h);});X.stroke();X.restore();}
 function drwBossBg(br,nw){
   const rx0=br.x0*CW,ry0=br.y0*CH,bw=br.x1-br.x0+1,bh=br.y1-br.y0+1,rw=bw*CW,rh=bh*CH;
@@ -2626,7 +2627,7 @@ function drwWorld(nw){
   drawSolidChunks(vx0,vx1,vy0,vy1);
   for(let y=vy0;y<=vy1;y++)for(let x=vx0;x<=vx1;x++){
     if(objg[x][y]&&til[x][y]===' ')drwObj(objg[x][y]);
-    if(til[x][y]!==' '&&y===surfY[x]&&!bed[x][y]&&!isSol(x,y-1))drwGrass(x,y,nw);
+    if(grassAt(x,y))drwGrass(x,y,nw);
   }
 
   if(bossDoor&&bossDoor.x>=vx0&&bossDoor.x<=vx1&&bossDoor.y1>=vy0&&bossDoor.y0<=vy1){
@@ -2878,13 +2879,13 @@ function drwDark(nw){
   const cx0=max(0,flr(cOx/CW)-1),cx1=min(W-1,flr(cOx/CW)+VW+1),cy0=max(0,flr(cOy/CH)-1),cy1=min(H-1,flr(cOy/CH)+VH+2),[pcx,pcy]=ctr(P);
   const rcx=hasRem()?R.x+R.w/2:0,rcy=hasRem()?R.y+R.h/2:0;D.fillStyle='#000';
   for(let y=cy0;y<=cy1;y++)for(let x=cx0;x<=cx1;x++){
-    const artificial=!!objg[x]?.[y];
-    if(isSurfaceSky(x,y)&&!artificial)continue;
-    const isB=!artificial&&brnC.has(y*W+x),lf=isB?cFixL:cSunL;let L=lf(x,y);
+    const artificial=!!objg[x]?.[y],grass=grassAt(x,y+1),litSurface=artificial||grass;
+    if(isSurfaceSky(x,y)&&!litSurface)continue;
+    const isB=!litSurface&&brnC.has(y*W+x),lf=isB?cFixL:cSunL;let L=lf(x,y);
     const sK=sF*clp(1-(y-GY)/4,0,1)*(1-.5*night);
     let dist=hyp(x+.5-pcx,y+.5-pcy);if(hasRem())dist=min(dist,hyp(x+.5-rcx,y+.5-rcy));
     const dF=clp(1-dist/18,0,1);
-    if(L>0&&til[x][y]===' '&&!artificial&&!isB){const a=sunLOS(x,y)?max(sK,dF**3):sK;if(a>.003){D.globalAlpha=a;pixelRect(D,darkScale,x*CW-cOx,y*CH-cOy,CW,CH);}continue;}
+    if(L>0&&til[x][y]===' '&&!litSurface&&!isB){const a=sunLOS(x,y)?max(sK,dF**3):sK;if(a>.003){D.globalAlpha=a;pixelRect(D,darkScale,x*CW-cOx,y*CH-cOy,CW,CH);}continue;}
     if(L<=0&&resMode!=='auto')L=shBleed(x,y,lf,isB);const am=y>=GY&&y-GY<SA.length?SA[y-GY]*(1-.55*night):0;if(am>L)L=am;if(L<.01)continue;
     const ln=clp(L*(isB?1:sunB)*(sGt>=1||sunLOS(x,y)?1:sGt)*1.2,0,1);if(ln<.01)continue;
     let a=min(BR,M.pow(ln,LG));if(isB&&(a*=max(sK,dF**3))<.003)continue;
@@ -2905,10 +2906,10 @@ function drwDark(nw){
   X.restore();
   if(sealBoss)fr(br.x0*CW-cOx,br.y0*CH-cOy,(br.x1-br.x0+1)*CW,(br.y1-br.y0+1)*CH,'#000');
   drawWarmSky(nw,cx0,cx1,night,px,py,rx,ry,carried);
-  shadeOutdoorObjects(cx0,cx1,cy0,cy1);
+  shadeOutdoorObjects(cx0,cx1,cy0,cy1,nw);
 }
 // The sky itself stays untouched by the darkness overlay. Render a transparent
-// silhouette of outdoor structures and intersect it with the same light buffer.
+// silhouette of outdoor structures and grass and intersect it with the same light buffer.
 // This preserves the spaces inside ladder/chest glyphs and the seamless wall edges.
 let outdoorObjectMask=null,outdoorObjectCtx=null;
 function visibleOutdoorObjects(x0,x1,y0,y1){
@@ -2918,15 +2919,18 @@ function visibleOutdoorObjects(x0,x1,y0,y1){
   }
   return out;
 }
-function shadeOutdoorObjects(x0,x1,y0,y1){
-  const list=visibleOutdoorObjects(x0,x1,y0,y1);if(!list.length)return;
+function visibleSurfaceGrass(x0,x1,y0,y1){
+  const out=[];for(let x=x0;x<=x1;x++){const y=surfY[x];if(y>=y0&&y<=y1&&grassAt(x,y)&&isSurfaceSky(x,y-1))out.push([x,y]);}return out;
+}
+function shadeOutdoorObjects(x0,x1,y0,y1,nw){
+  const list=visibleOutdoorObjects(x0,x1,y0,y1),grass=visibleSurfaceGrass(x0,x1,y0,y1);if(!list.length&&!grass.length)return;
   if(!outdoorObjectMask){outdoorObjectMask=document.createElement('canvas');outdoorObjectCtx=outdoorObjectMask.getContext('2d');}
   const w=M.round(CVW*resScale),h=M.round(GH*resScale);
   if(outdoorObjectMask.width!==w||outdoorObjectMask.height!==h){outdoorObjectMask.width=w;outdoorObjectMask.height=h;}
   const scene=X,g=outdoorObjectCtx;
   g.setTransform(resScale,0,0,resScale,0,0);g.globalCompositeOperation='source-over';g.globalAlpha=1;g.clearRect(0,0,CVW,GH);
   g.save();g.translate(-cOx,-cOy);g.font=WF;g.textAlign='center';g.textBaseline='middle';
-  X=g;try{for(const o of list)drwObj(o);}finally{X=scene;g.restore();}
+  X=g;try{for(const o of list)drwObj(o);for(const [x,y]of grass)drwGrass(x,y,nw);}finally{X=scene;g.restore();}
   // Source-in retains the lighting color/alpha only where the object has pixels.
   g.globalCompositeOperation='source-in';g.globalAlpha=1;g.imageSmoothingEnabled=true;g.drawImage(dark,0,0,CVW,GH);g.globalCompositeOperation='source-over';
   X.save();surfacePath(X,x0,x1,false,resScale);X.clip();X.globalCompositeOperation='source-over';X.globalAlpha=1;X.drawImage(outdoorObjectMask,0,0,CVW,GH);X.restore();
