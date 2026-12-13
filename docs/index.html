@@ -485,7 +485,7 @@ function mpHost(retry=0){
         MP.conn=conn;MP.transport='peer';MP.initSent=0;MP.rxBuf={};MP.txQ.length=0;MP.txBusy=0;MP.status='ゲストとP2P経路を確立中...';
         const current=()=>valid()&&MP.conn===conn;
         MP.initTm=setTimeout(()=>{if(current()&&!MP.connected)mpResetGuest('P2P接続タイムアウト（再待機中）');},MP_JOIN_TIMEOUT);
-        const open=()=>{if(current()){if(MP.initTm){clearTimeout(MP.initTm);MP.initTm=null;}mpBeginGuest();}};
+        const open=()=>{if(current()&&!MP.initSent){if(MP.initTm){clearTimeout(MP.initTm);MP.initTm=null;}mpBeginGuest();}};
         conn.on('data',d=>{if(current())receive(mpUnpackChunk(d));});
         conn.on('open',open);if(conn.open)open();
         const drop=()=>{if(current())mpResetGuest('ゲストが切断しました（再待機中）');};
@@ -515,7 +515,7 @@ function mpJoin(raw){
     if(d.t==='room_full'){fail('このルームは満員です');return;}
     if(d.t==='world_init'){
       if(settled){mpSendRaw({t:'world_ack'});return;}
-      try{mpHandleMsg(d);}catch(e){fail('ワールド同期エラー: '+e.message);return;}
+      try{mpHandleMsg(d);}catch(e){if(MP.saved)restoreMyWorld();fail('ワールド同期エラー: '+e.message);return;}
       settled=true;if(startTimer)clearTimeout(startTimer);
       if(MP.joinTm){clearTimeout(MP.joinTm);MP.joinTm=null;}
       if(MP.joinReqIv){clearInterval(MP.joinReqIv);MP.joinReqIv=null;}
@@ -1125,6 +1125,7 @@ addEventListener('mousedown',e=>{
   if(ui==='none'&&!paused&&nearDoor()){const cx=flr(mwx/CW),cy=flr(mwy/CH);if(isDoorCell(cx,cy)){if(bossDoor.state==='closed')openDoorUI();else{say('扉は固く閉ざされている！BOSSを倒すまで出られない！');sfx('clank');}return;}}
   if(ui==='map'){if(e.button===2||(!e.button&&(!mClsR||hitR(mx,my,mClsR)||my<GH))){ui='none';actMap=null;sfx('ui');}return;}
   if(!e.button&&my>=GH){const r=hudR.find(q=>hitR(mx,my,q));if(r)equip(r.i);return;}
+  if(isHost()&&MP.initSent&&!MP.connected)return;
   if(!e.button)mDn=1;if(e.button===2){rDn=1;if(ui==='none'&&P.stn<=0)useRight();}
 });
 addEventListener('mouseup',e=>{sld=0;if(!e.button)mDn=0;if(e.button===2)rDn=0;});
@@ -1889,6 +1890,8 @@ function updCam(dt,sl){
   cOx=M.round(camX*CW+sx);cOy=M.round(camY*CH+sy);syncM();
 }
 function update(dt){
+  // Keep the initial world snapshot consistent until the guest acknowledges it.
+  if(isHost()&&MP.initSent&&!MP.connected)return;
   syncM();ensDepth(P.y+36);
   P.inv=max(0,P.inv-dt);P.aCd=max(0,P.aCd-dt);P.gCd=max(0,P.gCd-dt);P.muz=max(0,P.muz-dt);P.swg=max(0,P.swg-dt);plCd=max(0,plCd-dt);
   const ws=P.stn>0;P.stn=max(0,P.stn-dt);if(ws&&P.stn<=0)P.sImm=2;P.sImm=max(0,P.sImm-dt);tickBrn(P,dt);
