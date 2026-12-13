@@ -2184,18 +2184,42 @@ function getTerrainChunk(cx,cy){
 function drawSolidChunks(x0,x1,y0,y1){
   const size=TERRAIN_CHUNK;
   for(let cy=flr(y0/size);cy<=flr(y1/size);cy++)for(let cx=flr(x0/size);cx<=flr(x1/size);cx++){
-    X.drawImage(getTerrainChunk(cx,cy),cx*size*CW,cy*size*CH,size*CW,size*CH);
+    const x=cx*size*CW,y=cy*size*CH,w=size*CW,h=size*CH;
+    const l=Math.round((x-cOx)*resScale)/resScale+cOx,t=Math.round((y-cOy)*resScale)/resScale+cOy;
+    const r=Math.round((x+w-cOx)*resScale)/resScale+cOx,b=Math.round((y+h-cOy)*resScale)/resScale+cOy;
+    X.drawImage(getTerrainChunk(cx,cy),l,t,r-l,b-t);
   }
+}
+// Merge neighboring cells with the same material into one draw operation.
+function rowRuns(x0,x1,value,draw){
+  let start=x0,prev=value(x0);
+  for(let x=x0+1;x<=x1;x++){const v=value(x);if(v!==prev){if(prev)draw(start,x,prev);start=x;prev=v;}}
+  if(prev)draw(start,x1+1,prev);
+}
+// Use the same rounded device-pixel boundaries for adjacent rectangles.
+// Unlike overlapping translucent rectangles, this does not double-apply alpha.
+function pixelRect(ctx,scale,x,y,w,h){
+  const l=Math.round(x*scale),t=Math.round(y*scale),r=Math.round((x+w)*scale),b=Math.round((y+h)*scale);
+  if(r>l&&b>t)ctx.fillRect(l/scale,t/scale,(r-l)/scale,(b-t)/scale);
+}
+function worldFill(x,y,w,h,color){
+  X.fillStyle=color;
+  // The world context is translated by the fractional camera position.
+  const l=Math.round((x-cOx)*resScale)/resScale+cOx,t=Math.round((y-cOy)*resScale)/resScale+cOy;
+  const r=Math.round((x+w-cOx)*resScale)/resScale+cOx,b=Math.round((y+h-cOy)*resScale)/resScale+cOy;
+  if(r>l&&b>t)X.fillRect(l,t,r-l,b-t);
 }
 function drwWorld(nw){
   const vx0=max(0,flr(cOx/CW)-1),vx1=min(W-1,vx0+VW+2),vy0=max(0,flr(cOy/CH)-1),vy1=min(H-1,vy0+VH+2),bgT=min(0,flr(cOy/CH)*CH),spW=(vx1-vx0+1)*CW;
-  for(let y=max(GY,vy0);y<=vy1;y++)fr(vx0*CW,y*CH,spW,CH,gndBg(y));
+  for(let y=max(GY,vy0);y<=vy1;y++)worldFill(vx0*CW,y*CH,spW,CH,gndBg(y));
   const br=getBossRm();if(br&&br.x1>=vx0&&br.x0<=vx1&&br.y1>=vy0&&br.y0<=vy1)drwBossBg(br,nw);
   for(let y=max(GY,vy0);y<=vy1;y++)for(let x=vx0;x<=vx1;x++)if(sco[x]?.[y]){const bx=x*CW,by=y*CH;fr(bx,by,CW,CH,'#1b1514');if(!ter[x][y]&&isSol(x,y+1)){fr(bx,by+CH-5,CW,5,'#2d201d');if((x*7+y*13)%3===0)fr(bx+4,by+CH-3,6,2,'rgba(255,95,30,.55)');}}
-  const sky=skyCol(),st=skySt(gHour()),gy1=GY*CH,g=X.createLinearGradient(0,gy1-10*CH,0,gy1);g.addColorStop(0,rgbS(st[0]));g.addColorStop(.5,rgbS(st[1]));g.addColorStop(1,rgbS(st[2]));fr(vx0*CW,bgT,spW,gy1-bgT,g);
+  const sky=skyCol(),st=skySt(gHour()),gy1=GY*CH,g=X.createLinearGradient(0,gy1-10*CH,0,gy1);g.addColorStop(0,rgbS(st[0]));g.addColorStop(.5,rgbS(st[1]));g.addColorStop(1,rgbS(st[2]));worldFill(vx0*CW,bgT,spW,gy1-bgT,g);
   brnC.clear();
   for(let x=max(1,vx0);x<=min(W-2,vx1);x++){let bA=0;for(let y=max(GY,vy0);y<=vy1;y++){const b=til[x][y]===' '&&((ter[x-1][y]&&ter[x+1][y])||bA);if(b){const bx=x*CW,by=y*CH;fr(bx,by,CW,CH,gndBg(y));if(isSol(x,y-1))fr(bx,by,CW,2,'rgba(0,0,0,.13)');if(isSol(x,y+1))fr(bx,by+CH-1,CW,1,'rgba(0,0,0,.08)');if(isSol(x-1,y))fr(bx,by,2,CH,'rgba(0,0,0,.1)');if(isSol(x+1,y))fr(bx+CW-2,by,2,CH,'rgba(0,0,0,.1)');brnC.add(y*W+x);}bA=b;}}
-  for(let y=max(GY,vy0);y<=vy1;y++)for(let x=vx0;x<=vx1;x++)if(til[x][y]===' '&&!objg[x][y]?.sol&&!brnC.has(y*W+x)&&cSunL(x,y)>0)fr(x*CW,y*CH,CW,CH,sky);
+  for(let y=max(GY,vy0);y<=vy1;y++){
+    rowRuns(vx0,vx1,x=>til[x][y]===' '&&!objg[x][y]?.sol&&!brnC.has(y*W+x)&&cSunL(x,y)>0?1:0,(a,b)=>worldFill(a*CW,y*CH,(b-a)*CW,CH,sky));
+  }
   drawSolidChunks(vx0,vx1,vy0,vy1);
   for(let y=vy0;y<=vy1;y++)for(let x=vx0;x<=vx1;x++){
     if(objg[x][y]&&til[x][y]===' ')drwObj(objg[x][y]);
@@ -2405,11 +2429,11 @@ function carve(sx,sy,r){
 function drwDark(nw){
   const px=(P.vx0+P.w/2)*CW-cOx,py=(P.vy0+P.h/2)*CH-cOy;
   const rx=hasRem()?(R.vx0+R.w/2)*CW-cOx:0,ry=hasRem()?(R.vy0+R.h/2)*CH-cOy:0;
-  D.setTransform(darkScale,0,0,darkScale,0,0);D.globalCompositeOperation='source-over';D.clearRect(0,0,CVW,GH);
+  D.setTransform(darkScale,0,0,darkScale,0,0);D.globalCompositeOperation='source-over';D.globalAlpha=1;D.clearRect(0,0,CVW,GH);
   const dT=clp((P.y+P.h/2-GY)/40,0,1),sT=sunC*clp(1-(P.y+P.h/2-GY)/12,0,1);
   D.fillStyle=rgbS([10*sT,3*dT*(1-sT)+20*sT,14*dT*(1-sT)+36*sT]);D.fillRect(0,0,CVW,GH);
   D.globalCompositeOperation='destination-out';
-  const sF=max(sVis,skyH,hasRem()?max(R.sVis||0,R.skyH||0):0),sB=GY*CH-cOy;if(sB>0&&sF>.003){D.globalAlpha=sF;D.fillStyle='#000';D.fillRect(0,0,CVW,min(GH,sB));}
+  const sF=max(sVis,skyH,hasRem()?max(R.sVis||0,R.skyH||0):0),sB=GY*CH-cOy;if(sB>0&&sF>.003){D.globalAlpha=sF;D.fillStyle='#000';pixelRect(D,darkScale,0,0,CVW,min(GH,sB));}
   D.globalAlpha=BR;carve(px,py,P.god?max(ltR,14):ltR);
   const ah=hyp(aeX,aeY);if(ah>.02){D.globalAlpha=AA*clp(ah/(AS*.5),0,1);carve(px+aeX*CW,py+aeY*CH,ltR*1.5);}
   if(hasRem()){
@@ -2431,20 +2455,20 @@ function drwDark(nw){
     const sK=sF*clp(1-(y-GY)/4,0,1);
     let dist=hyp(x+.5-pcx,y+.5-pcy);if(hasRem())dist=min(dist,hyp(x+.5-rcx,y+.5-rcy));
     const dF=clp(1-dist/18,0,1);
-    if(L>0&&til[x][y]===' '&&!objg[x][y]?.sol&&!isB){const a=sunLOS(x,y)?max(sK,dF**3):sK;if(a>.003){D.globalAlpha=a;D.fillRect(x*CW-cOx,y*CH-cOy,CW,CH);}continue;}
+    if(L>0&&til[x][y]===' '&&!objg[x][y]?.sol&&!isB){const a=sunLOS(x,y)?max(sK,dF**3):sK;if(a>.003){D.globalAlpha=a;pixelRect(D,darkScale,x*CW-cOx,y*CH-cOy,CW,CH);}continue;}
     if(L<=0&&resMode!=='auto')L=shBleed(x,y,lf,isB);const am=y-GY<SA.length?SA[y-GY]:0;if(am>L)L=am;if(L<.01)continue;
     const ln=clp(L*(isB?1:sunB)*(sGt>=1||sunLOS(x,y)?1:sGt)*1.2,0,1);if(ln<.01)continue;
     let a=min(BR,M.pow(ln,LG));if(isB&&(a*=max(sK,dF**3))<.003)continue;
-    if(resMode!=='auto')sTn.push([x*CW-cOx,y*CH-cOy,a*.16*(isB?1:sunC),isB]);D.globalAlpha=a;D.fillRect(x*CW-cOx,y*CH-cOy,CW,CH);
+    if(resMode!=='auto')sTn.push([x*CW-cOx,y*CH-cOy,a*.16*(isB?1:sunC),isB]);D.globalAlpha=a;pixelRect(D,darkScale,x*CW-cOx,y*CH-cOy,CW,CH);
   }
   D.globalAlpha=1;
-  const carveRm=(rid,rc)=>{if(rc>.005&&rid>0&&rooms[rid-1]){const r=rooms[rid-1];if(r.kind==='boss'&&!bossRevealed)return;D.fillStyle='#000';D.globalAlpha=rc;for(let y=r.y0;y<=r.y1;y++)for(let x=r.x0;x<=r.x1;x++)if(rmAt[x][y]===r.id&&!ter[x][y])D.fillRect(x*CW-cOx,y*CH-cOy,CW,CH);D.globalAlpha=1;}};
+  const carveRm=(rid,rc)=>{if(rc>.005&&rid>0&&rooms[rid-1]){const r=rooms[rid-1];if(r.kind==='boss'&&!bossRevealed)return;D.fillStyle='#000';D.globalAlpha=rc;for(let y=r.y0;y<=r.y1;y++)for(let x=r.x0;x<=r.x1;x++)if(rmAt[x][y]===r.id&&!ter[x][y])pixelRect(D,darkScale,x*CW-cOx,y*CH-cOy,CW,CH);D.globalAlpha=1;}};
   carveRm(rAmbId,rAmbC);if(hasRem()&&R.rAmbId!==rAmbId)carveRm(R.rAmbId,R.rAmbC||0);
   const br=getBossRm(),sealBoss=br&&!bossRevealed;
   if(sealBoss){D.globalCompositeOperation='source-over';D.globalAlpha=1;D.fillStyle='#000';D.fillRect(br.x0*CW-cOx,br.y0*CH-cOy,(br.x1-br.x0+1)*CW,(br.y1-br.y0+1)*CH);}else if(br&&bossRevealed){D.globalAlpha=1;D.fillStyle='#000';D.fillRect((br.x0-1)*CW-cOx,(br.y0-1)*CH-cOy,(br.x1-br.x0+3)*CW,(br.y1-br.y0+3)*CH);}
   X.drawImage(dark,0,0,CVW,GH);
   X.save();X.globalCompositeOperation='screen';const tn=sunTint();
-  for(const[tx,ty,ta,isB]of sTn)if(ta>=.004)fr(tx,ty,CW,CH,`rgba(${isB?STINT:tn},${ta})`);
+  for(const[tx,ty,ta,isB]of sTn)if(ta>=.004){X.fillStyle=`rgba(${isB?STINT:tn},${ta})`;pixelRect(X,resScale,tx,ty,CW,CH);}
   const glw=(sx,sy,rd,a)=>{const rx=rd*CW,ry=rd*CH;if(rx<=0||sx+rx<0||sy+ry<0||sx-rx>CVW||sy-ry>GH)return;if(!glowMask){glowMask=document.createElement('canvas');glowMask.width=glowMask.height=128;const c=glowMask.getContext('2d'),g=c.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,'rgb('+LTINT+')');g.addColorStop(1,'rgba('+LTINT+',0)');c.fillStyle=g;c.fillRect(0,0,128,128);}X.globalAlpha=a;X.drawImage(glowMask,sx-rx,sy-ry,rx*2,ry*2);X.globalAlpha=1;};
   glw(px,py,ltR,.14*(1-.8*sF));if(hasRem())glw(rx,ry,R.ltR||DR,.14*(1-.8*sF));for(const l of lmps)glw(l.x*CW-cOx,l.y*CH-cOy,LR,.12);
   if(br&&bossRevealed){const bx0=br.x0*CW-cOx,by0=br.y0*CH-cOy,bw=(br.x1-br.x0+1)*CW,bh=(br.y1-br.y0+1)*CH,mg=X.createLinearGradient(0,by0,0,by0+bh);mg.addColorStop(0,'rgba(120,25,35,.04)');mg.addColorStop(.75,'rgba(190,45,20,.08)');mg.addColorStop(1,'rgba(255,85,25,.2)');fr(bx0,by0,bw,bh,mg);}
