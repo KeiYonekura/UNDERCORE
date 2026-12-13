@@ -1242,7 +1242,7 @@ function craftStorageFull(){
 function okEdit(){
   if(!edit)return;const tx=edit.tx==='shield'?'sheild':edit.tx,rr=edit.ks.map(isU);let md=null;
   if(edit.fac){const w=FW[edit.fac.tp];if(tx!==w){sfx('error');return say(`${FN[edit.fac.tp]}ボックスでは "${w}" と打ってください`);}md=mkTool(w,rr);}
-  else if(tx==='backpack'){if(edit.element)return say('backpack は属性非対応です');const q=rr.filter(Boolean).length/Math.max(1,rr.length);if(!upgradeBackpack(q))return say('現在より大きいbackpackは作成できません');edit=null;ui='none';sfx('craft');if(!isGuest())saveGame(1);return say(`backpack 収納 ${backpackSlots.length} 枠 / B で開く`);}
+  else if(tx==='backpack'){if(edit.element)return say('backpack は属性非対応です');const q=rr.filter(Boolean).length/Math.max(1,rr.length);if(!upgradeBackpack(q)){const n=bagCapacity(q),current=backpackSlots.length;canEdit();sfx('error');return say(`backpack ${n}枠は作成不可（現在${current}枠）。素材は返却しました`);}edit=null;ui='none';sfx('craft');if(!isGuest())saveGame(1);return say(`backpack 収納 ${backpackSlots.length} 枠 / B で開く`);}
   else if(REC.includes(tx)){const miss=missingFactors(tx);if(miss.length){sfx('error');return say('不足因子: '+miss.map(k=>FN[k]).join(' / '));}md=mkTool(tx,rr);}
   else{sfx('error');return say('作成する名前を入力するか、下のレシピをクリックしてください');}
   const dest=craftDestination();if(!dest)return craftStorageFull();
@@ -3086,7 +3086,7 @@ function drwEdit(){
     sf(12);ft('所持数 / 必要数（白・緑の合計）',x0+28,py+34,'#92a9a0');
     needs.forEach((r,i)=>{const bx=x0+28+(i%5)*118,by=py+53+Math.floor(i/5)*22;sf(13,'bold');ft(r.ch+' '+r.have+'/'+r.need+(r.missing?'  -'+r.missing:''),bx,by,r.missing?'#ff8e82':'#9ce4a7');});
   }else{ft('レシピをクリックすると必要な文字と不足数を表示します',x0+28,py+25,'#9aaca3');}
-  sf(12);const req=factorNeed(edit?.recipe||edit?.tx||'');ft(req?'必要因子: '+[...req].map(k=>FN[k]+' '+facs.filter(f=>f.tp===k).length+'/1').join('   '):'必要因子: なし',x0+28,py+104,req&&missingFactors(edit?.recipe||edit?.tx).length?'#ff9b85':'#ec8');
+  sf(12);const req=factorNeed(edit?.recipe||edit?.tx||'');if(edit?.tx==='backpack'||edit?.recipe==='backpack'){const complete=edit.tx==='backpack',n=complete?bagCapacity(edit.ks.filter(isU).length/8):null;ft('現在: '+backpackSlots.length+'枠 / '+(complete?'作成: '+n+'枠'+(n<=backpackSlots.length?'（作成済み・不可）':'（拡張可能）'):'現在より大きい容量のみ作成可能'),x0+28,py+104,complete&&n<=backpackSlots.length?'#ff9b85':'#ec8');}else ft(req?'必要因子: '+[...req].map(k=>FN[k]+' '+facs.filter(f=>f.tp===k).length+'/1').join('   '):'必要因子: なし',x0+28,py+104,req&&missingFactors(edit?.recipe||edit?.tx).length?'#ff9b85':'#ec8');
   const elY=py+126;ft('属性（対応ツール / 元素1個消費）:',x0+16,elY,'#9bd');RUNES.forEach((r,i)=>{const b={x:x0+16+i*145,y:elY+12,w:136,h:26,act:'element',k:r.k};drwBtn(b.x,b.y,b.w,b.h,r.n+' ×'+rInv[r.k],{st:edit?.element===r.k?'#fff':r.c,c:rInv[r.k]?r.c:'#667'});eBtnR.push(b);});const eb={x:x0+446,y:elY-13,w:174,h:24,act:'enchant'};drwBtn(eb.x,eb.y,eb.w,eb.h,'装備中ツールに付加',{st:'#9bd',c:'#9bd'});eBtnR.push(eb);
   const fY=elY+53;sf(13);ft('因子ボックス(クリック または 1〜3 キー):',x0+16,fY,'#ec8');
   [['a','1:α→apple'],['b','2:β→chest'],['g','3:γ→即craft']].forEach(([tp,lb],i)=>{const ct=facs.filter(x=>x.tp===tp).length+(edit?.fac?.tp===tp?1:0),ac=edit?.fac?.tp===tp,c=ET[FE[tp]].c,r={x:x0+16+i*145,y:fY+14,w:136,h:28,act:'fac',tp};drwBtn(r.x,r.y,r.w,r.h,`${lb} (${ct})`,{st:ac?'#fff':ct>0?c:'#334',c:ct>0?c:'#556',fill:ac?'rgba(70,50,80,.9)':'rgba(22,22,28,.9)',lw:ac?2:1});eBtnR.push(r);});
