@@ -1223,8 +1223,21 @@ function canEdit(){if(edit){for(const k of edit.ks)inv[k]++;if(edit.fac)facs.pus
 function selFac(tp){
   if(!edit)return;edit.recipe=null;if(edit.fac){const s=edit.fac.tp===tp;facs.push(edit.fac);edit.fac=null;if(s)return sfx('ui');}
   const i=facs.findIndex(f=>f.tp===tp);if(i<0){say(`${FN[tp]}因子がありません(${FN[tp]}を倒すと確率で落とす)`);return sfx('error');}
-  if(tp==='g'){const sl=tls.findIndex(t=>!t);if(sl<0){say('空きのツール枠がありません');return sfx('error');}facs.splice(i,1);for(const k of edit.ks)inv[k]++;tls[sl]=mkTool('craft');held=lHeld=sl;edit=null;ui='none';sfx('craft');return say('γボックス: クラフトブロックを作成(右クリックで置く)');}
+  if(tp==='g'){const dest=craftDestination();if(!dest)return craftStorageFull();facs.splice(i,1);for(const k of edit.ks)inv[k]++;storeCraftedTool(dest,mkTool('craft'));edit=null;ui='none';sfx('craft');if(!isGuest())saveGame(1);return say(dest.where==='bag'?'γボックス: craftをbackpackに収納しました':'γボックス: クラフトブロックを作成(右クリックで置く)');}
   edit.fac=facs.splice(i,1)[0];sfx('open');say(`${FN[tp]}ボックス: ${FW[tp]} と打つ`);
+}
+// Craft output prefers an active slot, then the first empty backpack slot.
+function craftDestination(){
+  const hand=tls.findIndex(t=>!t);if(hand>=0)return{where:'hand',i:hand};
+  const bag=backpackSlots.findIndex(t=>!t);return bag>=0?{where:'bag',i:bag}:null;
+}
+function storeCraftedTool(dest,t){
+  if(dest.where==='hand'){tls[dest.i]=t;held=lHeld=dest.i;}
+  else backpackSlots[dest.i]=t;
+}
+function craftStorageFull(){
+  const msg=backpackSlots.length?'手持ち・backpackが満杯です。素材は返却しました':'手持ち5枠が満杯です。backpackを作成してください。素材は返却しました';
+  canEdit();sfx('error');say(msg);
 }
 function okEdit(){
   if(!edit)return;const tx=edit.tx==='shield'?'sheild':edit.tx,rr=edit.ks.map(isU);let md=null;
@@ -1232,12 +1245,12 @@ function okEdit(){
   else if(tx==='backpack'){if(edit.element)return say('backpack は属性非対応です');const q=rr.filter(Boolean).length/Math.max(1,rr.length);if(!upgradeBackpack(q))return say('現在より大きいbackpackは作成できません');edit=null;ui='none';sfx('craft');if(!isGuest())saveGame(1);return say(`backpack 収納 ${backpackSlots.length} 枠 / B で開く`);}
   else if(REC.includes(tx)){const miss=missingFactors(tx);if(miss.length){sfx('error');return say('不足因子: '+miss.map(k=>FN[k]).join(' / '));}md=mkTool(tx,rr);}
   else{sfx('error');return say('作成する名前を入力するか、下のレシピをクリックしてください');}
-  const sl=tls.findIndex(t=>!t);if(sl<0){say('手持ち5枠が満杯です（Bで収納へ移す）');return sfx('error');}
+  const dest=craftDestination();if(!dest)return craftStorageFull();
   if(edit.element){if(!ELEMENT_TOOLS.has(tx))return say('このツールは属性非対応です。元素の選択を解除してください');if(!rInv[edit.element])return say('元素が不足しています');md.element=edit.element;}
   if(!edit.fac)for(const k of factorNeed(tx))facs.splice(facs.findIndex(f=>f.tp===k),1);
   if(md.element)rInv[md.element]--;
-  tls[sl]=md;held=lHeld=sl;edit=null;ui='none';sfx('craft');if(!isGuest())saveGame(1);
-  say(`${tx} を作成しました!${md.q>0?`(アンコモン率 ${M.round(md.q*100)}% で性能・耐久アップ)`:''}`);
+  storeCraftedTool(dest,md);edit=null;ui='none';sfx('craft');if(!isGuest())saveGame(1);
+  say(`${tx} を作成${dest.where==='bag'?'しbackpackに収納しました!':'しました!'}${md.q>0?`(アンコモン率 ${M.round(md.q*100)}%)`:''}`);
 }
 function enchantHeld(){const t=hTool(),k=edit?.element;if(!ELEMENT_TOOLS.has(t?.text)||!k||!rInv[k]||t.element===k)return say('対応ツールを装備し、未付加の元素を選択してください');t.element=k;rInv[k]--;canEdit();if(!isGuest())saveGame(1);say(t.text+' に '+RUNES.find(r=>r.k===k).n+' 属性を付加');}
 function editKey(e){
