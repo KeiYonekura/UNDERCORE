@@ -1895,7 +1895,7 @@ function updCam(dt,sl){
   thr=0;let tx=px-VW/2,ty=py-VH/2;
   cLift+=(((P.y+P.h<=GY+.12||sl)?2:0)-cLift)*(1-M.exp(-2*dt));
   tx=clp(tx,0,W-VW);ty=clp(ty-cLift,-cLift,H-VH);
-  if(!cInit){camX=tx;camY=ty;cInit=1;}else{const k=1-M.exp(-10*dt);camX+=(tx-camX)*k;camY+=(ty-camY)*k;}
+  if(!cInit){camX=tx;camY=ty;cInit=1;}else{const kx=1-M.exp(-12*dt),ky=1-M.exp(-10*dt);camX+=(tx-camX)*kx;camY+=(ty-camY)*ky;}
   cShk=max(0,cShk-dt);const sx=cShk>0?sin(nowMs()*.08)*5*(cShk/.25):0,sy=cShk>0?cos(nowMs()*.11)*4*(cShk/.25):0;
   cOx=camX*CW+sx;cOy=camY*CH+sy;syncM();
 }
@@ -1952,7 +1952,7 @@ function update(dt){
   for(let i=stmps.length-1;i>=0;i--)if((stmps[i].t-=dt)<=0)stmps.splice(i,1);
   sFlsh=max(0,sFlsh-dt*1.8);if(cleared)clearT+=dt;
   for(let i=embs.length-1;i>=0;i--){const p=embs[i];p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx+=sin(nowMs()*.005+i)*.4*dt;if((p.lf-=dt)<=0)embs.splice(i,1);}
-  if(embs.length<45&&rnd()<.35){const vx0=max(0,flr(cOx/CW)),vy0=max(GY,flr(cOy/CH)),rx=rInt(vx0,min(W-1,vx0+VW)),ry=rInt(vy0,min(H-1,vy0+VH));if(sco[rx]?.[ry]&&!ter[rx][ry])embs.push({x:rx+rnd(),y:ry+.8,vx:(rnd()-.5)*.8,vy:-.6-rnd()*1.2,lf:1.8+rnd()*2,mx:3.8,em:rnd()<.55});}
+  if(embs.length<45&&rnd()<1-M.pow(.65,dt*60)){const vx0=max(0,flr(cOx/CW)),vy0=max(GY,flr(cOy/CH)),rx=rInt(vx0,min(W-1,vx0+VW)),ry=rInt(vy0,min(H-1,vy0+VH));if(sco[rx]?.[ry]&&!ter[rx][ry])embs.push({x:rx+rnd(),y:ry+.8,vx:(rnd()-.5)*.8,vy:-.6-rnd()*1.2,lf:1.8+rnd()*2,mx:3.8,em:rnd()<.55});}
   if(P.chat){P.chat.tm-=dt;if(P.chat.tm<=0)P.chat=null;}
   for(const f of flts){f.tm-=dt;f.y-=28*dt;}flts=flts.filter(f=>f.tm>0);
   if(!isGuest())gTime+=dt*(24/1200);
@@ -2348,9 +2348,7 @@ function drwRemote(nw){
   if(R.god){X.save();X.strokeStyle='rgba(255,228,92,.75)';X.lineWidth=2;X.fillStyle='rgba(255,228,92,.14)';X.beginPath();X.arc(px,py,18+sin(nw/140)*2.5,0,PI*2);X.stroke();X.fill();X.restore();}
   if(R.god||R.inv<=0||flr(nw/80)%2===0){
     const ch=R.role==='host'?'▽':'△';
-    X.save();X.lineJoin='round';X.fillStyle=R.god||R.stn>0?'#ffe45c':R.brn>0?'#ff8a3c':'#5ce1ff';
-    X.shadowColor='rgba(10,16,28,.55)';X.shadowBlur=8;X.shadowOffsetY=1.5;X.fillText(ch,px,py);
-    X.shadowColor='transparent';X.shadowBlur=X.shadowOffsetY=0;X.lineWidth=2.2;X.strokeStyle='rgba(10,16,28,.6)';X.strokeText(ch,px,py);X.fillText(ch,px,py);X.restore();
+    paintPlayerGlyph(ch,R.god||R.stn>0?'#ffe45c':R.brn>0?'#ff8a3c':'#5ce1ff',px,py,R.vx||0,R.vy||0);
   }
   const tl=R.tl;
   if(tl){
@@ -2369,15 +2367,30 @@ function drwRemote(nw){
   fr(px-14,py-21,28,4,'rgba(0,0,0,.75)');fr(px-13,py-20,hpW,2,(R.hp??MHP)/MHP>.5?'#4c4':(R.hp??MHP)/MHP>.25?'#ffe45c':'#ff5555');if(spW>0)fr(px-13+hpW,py-20,spW,2,'#3b9eff');
   X.restore();X.font=WF;
 }
+// Cache local and remote player glyphs, including outlines, at 2x for clean subpixel movement.
+const playerGlyphs=new Map();
+function playerGlyph(ch,color){
+  const key=ch+'|'+color;let c=playerGlyphs.get(key);if(c)return c;
+  c=document.createElement('canvas');c.width=c.height=112;const g=c.getContext('2d');
+  g.setTransform(2,0,0,2,0,0);g.font=WF;g.textAlign='center';g.textBaseline='middle';g.lineJoin='round';g.fillStyle=color;
+  g.shadowColor='rgba(10,16,28,.55)';g.shadowBlur=8;g.shadowOffsetY=1.5;g.fillText(ch,28,28);
+  g.shadowColor='rgba(10,16,28,.45)';g.shadowBlur=3;g.shadowOffsetY=1;g.fillText(ch,28,28);
+  g.shadowColor='transparent';g.shadowBlur=g.shadowOffsetY=0;g.lineWidth=2.2;g.strokeStyle='rgba(10,16,28,.48)';g.strokeText(ch,28,28);g.fillText(ch,28,28);
+  playerGlyphs.set(key,c);return c;
+}
+function paintPlayerGlyph(ch,color,x,y,vx,vy){
+  const c=playerGlyph(ch,color);
+  // Very small directional smear only on moving characters, never on the terrain, sky or HUD.
+  const dx=clp(vx*CW/120,-2.8,2.8),dy=clp(vy*CH/120,-3.2,3.2);
+  if(hyp(dx,dy)>.9){X.save();X.globalAlpha=.09;X.drawImage(c,x-28-dx,y-28-dy,56,56);X.restore();}
+  X.drawImage(c,x-28,y-28,56,56);
+}
 function drwPlayer(nw){
   const px=(P.vx0+P.w/2)*CW,py=(P.vy0+P.h/2)*CH;
   if(P.god){X.save();X.strokeStyle='rgba(255,228,92,.75)';X.lineWidth=2;X.fillStyle='rgba(255,228,92,.14)';X.beginPath();X.arc(px,py,18+sin(nw/140)*2.5,0,PI*2);X.stroke();X.fill();X.restore();}
   if(P.god||P.inv<=0||flr(nw/80)%2===0){
     const ch=isGuest()?'△':'▽';
-    X.save();X.lineJoin='round';X.fillStyle=P.god||P.stn>0?'#ffe45c':P.brn>0?'#ff8a3c':'#fff';
-    X.shadowColor='rgba(10,16,28,.55)';X.shadowBlur=8;X.shadowOffsetY=1.5;X.fillText(ch,px,py);
-    X.shadowColor='rgba(10,16,28,.45)';X.shadowBlur=3;X.shadowOffsetY=1;X.fillText(ch,px,py);
-    X.shadowColor='transparent';X.shadowBlur=X.shadowOffsetY=0;X.lineWidth=2.2;X.strokeStyle='rgba(10,16,28,.48)';X.strokeText(ch,px,py);X.fillText(ch,px,py);X.restore();
+    paintPlayerGlyph(ch,P.god||P.stn>0?'#ffe45c':P.brn>0?'#ff8a3c':'#fff',px,py,P.vx,P.vy);
   }
   const tl=hTool();if(!tl)return;const a=M.atan2(mwy-py,mwx-px),ic=TM[tl.text]?.ic;
   if(tl.text==='sword')drwSwd(px,py,a);else if(tl.text==='pick')drwPck(px,py,a,nw);else if(tl.text==='light')drwLmp(px,py,a,nw);else if(tl.text==='gun')drwGun(px,py,a);
@@ -2879,12 +2892,44 @@ function sampleFPS(nw,active,ms){
   fps=Math.round(fpsFrames*1000/elapsed);workMs=workCount?Math.round(workTotal/workCount*10)/10:0;workTotal=workCount=0;frameTimes.sort((a,b)=>a-b);frameP95=Math.round(frameTimes[Math.max(0,Math.ceil(frameTimes.length*.95)-1)]||0);frameTimes.length=0;fpsFrames=0;fpsStart=nw;
 
 }
+const SIM_STEP=1/60,SIM_MAX_STEPS=6;
+let simDebt=0,prevView=null,nextView=null;
+const mixView=(a,b,t)=>a+(b-a)*t;
+function captureView(){
+  return {px:P.vx0,py:P.vy0,x:cOx,y:cOy,r:R,rx:R?.vx0,ry:R?.vy0,init:cInit};
+}
+function sameView(a,b){return !!a&&a.px===b.px&&a.py===b.py&&a.x===b.x&&a.y===b.y&&a.r===b.r&&a.rx===b.rx&&a.ry===b.ry&&a.init===b.init;}
+function blendView(a,b,t){
+  // Never interpolate across teleports, respawn, or a different remote player.
+  if(!a||!b||!a.init||!b.init||hyp(a.px-b.px,a.py-b.py)>2||hyp(a.x-b.x,a.y-b.y)>4*CH)return b;
+  const remote=a.r&&a.r===b.r&&hyp(a.rx-b.rx,a.ry-b.ry)<=2;
+  return {px:mixView(a.px,b.px,t),py:mixView(a.py,b.py,t),x:mixView(a.x,b.x,t),y:mixView(a.y,b.y,t),r:b.r,rx:remote?mixView(a.rx,b.rx,t):b.rx,ry:remote?mixView(a.ry,b.ry,t):b.ry,init:b.init};
+}
+function applyView(v){
+  P.vx0=v.px;P.vy0=v.py;cOx=v.x;cOy=v.y;
+  if(R&&R===v.r){R.vx0=v.rx;R.vy0=v.ry;}
+  syncM();
+}
+function drawInterpolated(nw,t){
+  const real=captureView();const view=blendView(prevView,nextView,t);
+  if(!view){draw(nw);return;}
+  applyView(view);
+  try{draw(nw);}finally{applyView(real);}
+}
 function loop(nw){
-  const ms=max(0,nw-last),dt=min(ms/1e3,.1);last=nw;const active=started&&!helpOpen&&(!paused||mpActive());
+  const ms=max(0,nw-last),dt=min(ms/1e3,.1);last=nw;
+  const active=started&&!helpOpen&&(!paused||mpActive())&&!document.hidden;
   const workStart=nowMs();sampleFPS(nw,active,ms);
-  // Substep only long frames, so missed vsyncs do not slow down movement or cause large physics jumps.
-  if(active&&dt>0){const steps=max(1,cil(dt/(1/30))),step=dt/steps;for(let i=0;i<steps;i++)update(step);}
-  draw(nw);if(active){workTotal+=nowMs()-workStart;workCount++;}requestAnimationFrame(loop);
+  const current=captureView();
+  if(!active||ms>250||!sameView(nextView,current)){simDebt=0;prevView=nextView=current;}
+  if(active){
+    simDebt=min(.1,simDebt+dt);
+    let steps=0;
+    while(simDebt+1e-9>=SIM_STEP&&steps<SIM_MAX_STEPS){prevView=captureView();update(SIM_STEP);nextView=captureView();simDebt=max(0,simDebt-SIM_STEP);steps++;}
+    drawInterpolated(nw,clp(simDebt/SIM_STEP,0,1));
+    workTotal+=nowMs()-workStart;workCount++;
+  }else draw(nw);
+  requestAnimationFrame(loop);
 }
 requestAnimationFrame(()=>{applyRes();requestAnimationFrame(loop);});
 </script></body></html>
