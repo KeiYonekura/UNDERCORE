@@ -146,7 +146,7 @@ const ET={
 };
 for(const k in ET)ET[k].tm=ET[k].rsp=SPW;
 const CVW=VW*CW,CVH=GH+HH,cv=document.getElementById('c');
-const X=cv.getContext('2d',{alpha:false}),dark=document.createElement('canvas'),D=dark.getContext('2d');
+let X=cv.getContext('2d',{alpha:false});const dark=document.createElement('canvas'),D=dark.getContext('2d');
 const gCch=new Map();
 let resMode='auto',resScale=1,darkScale=1,autoCap=1,fps=0,fpsFrames=0,fpsStart=0,fastWindows=0,frameP95=0,frameTimes=[],workMs=0,workTotal=0,workCount=0;
 try{const sv=localStorage.getItem('undercore_res_v2');if(sv&&['auto','1','2','3','4'].includes(sv))resMode=sv==='auto'?'auto':+sv;}catch{}
@@ -2804,7 +2804,7 @@ function drwDark(nw){
   const dT=clp((P.y+P.h/2-GY)/40,0,1),sT=sunC*clp(1-(P.y+P.h/2-GY)/12,0,1);
   D.fillStyle=rgbS([10*sT,3*dT*(1-sT)+20*sT,14*dT*(1-sT)+36*sT]);D.fillRect(0,0,CVW,GH);
   D.globalCompositeOperation='destination-out';
-  const sF=max(sVis,skyH,hasRem()?max(R.sVis||0,R.skyH||0):0),sB=GY*CH-cOy;if(sB>0&&sF>.003){D.globalAlpha=sF;D.fillStyle='#000';pixelRect(D,darkScale,0,0,CVW,min(GH,sB));}
+  const sF=max(sVis,skyH,hasRem()?max(R.sVis||0,R.skyH||0):0); // Outdoor air is excluded at compositing time, not erased from the lighting buffer.
   const night=nightAmount(),carried=tls.some(t=>t?.text==='light');
   D.globalAlpha=BR*(carried||P.god?1:1-.30*night*surf);carve(px,py,P.god?max(ltR,14):ltR);
   const ah=hyp(aeX,aeY);if(ah>.02){D.globalAlpha=AA*clp(ah/(AS*.5),0,1)*(carried?1:1-.35*night*surf);carve(px+aeX*CW,py+aeY*CH,ltR*1.5);}
@@ -2820,16 +2820,17 @@ function drwDark(nw){
   if(hIs('howkeye')&&ui==='none'&&hyp(mx-px,my-py)<20*CW)carve(mx,my,3.5);
   for(const l of lmps)carve(l.x*CW-cOx,l.y*CH-cOy,LR*lmpFlk(nw,l.x).f);
   const sunB=(MNB+(1-MNB)*sunC)*(1-.45*night),sGt=max(sVis,surf,skyH,hasRem()?max(R.sVis||0,R.surf||0,R.skyH||0):0),sTn=[];
-  const cx0=max(0,flr(cOx/CW)-1),cx1=min(W-1,flr(cOx/CW)+VW+1),cy0=max(GY,flr(cOy/CH)-1),cy1=min(H-1,flr(cOy/CH)+VH+2),[pcx,pcy]=ctr(P);
+  const cx0=max(0,flr(cOx/CW)-1),cx1=min(W-1,flr(cOx/CW)+VW+1),cy0=max(0,flr(cOy/CH)-1),cy1=min(H-1,flr(cOy/CH)+VH+2),[pcx,pcy]=ctr(P);
   const rcx=hasRem()?R.x+R.w/2:0,rcy=hasRem()?R.y+R.h/2:0;D.fillStyle='#000';
   for(let y=cy0;y<=cy1;y++)for(let x=cx0;x<=cx1;x++){
-    if(isSurfaceSky(x,y))continue;
-    const isB=brnC.has(y*W+x),lf=isB?cFixL:cSunL;let L=lf(x,y);
+    const artificial=!!objg[x]?.[y];
+    if(isSurfaceSky(x,y)&&!artificial)continue;
+    const isB=!artificial&&brnC.has(y*W+x),lf=isB?cFixL:cSunL;let L=lf(x,y);
     const sK=sF*clp(1-(y-GY)/4,0,1)*(1-.5*night);
     let dist=hyp(x+.5-pcx,y+.5-pcy);if(hasRem())dist=min(dist,hyp(x+.5-rcx,y+.5-rcy));
     const dF=clp(1-dist/18,0,1);
-    if(L>0&&til[x][y]===' '&&!objg[x][y]?.sol&&!isB){const a=sunLOS(x,y)?max(sK,dF**3):sK;if(a>.003){D.globalAlpha=a;pixelRect(D,darkScale,x*CW-cOx,y*CH-cOy,CW,CH);}continue;}
-    if(L<=0&&resMode!=='auto')L=shBleed(x,y,lf,isB);const am=y-GY<SA.length?SA[y-GY]*(1-.55*night):0;if(am>L)L=am;if(L<.01)continue;
+    if(L>0&&til[x][y]===' '&&!artificial&&!isB){const a=sunLOS(x,y)?max(sK,dF**3):sK;if(a>.003){D.globalAlpha=a;pixelRect(D,darkScale,x*CW-cOx,y*CH-cOy,CW,CH);}continue;}
+    if(L<=0&&resMode!=='auto')L=shBleed(x,y,lf,isB);const am=y>=GY&&y-GY<SA.length?SA[y-GY]*(1-.55*night):0;if(am>L)L=am;if(L<.01)continue;
     const ln=clp(L*(isB?1:sunB)*(sGt>=1||sunLOS(x,y)?1:sGt)*1.2,0,1);if(ln<.01)continue;
     let a=min(BR,M.pow(ln,LG));if(isB&&(a*=max(sK,dF**3))<.003)continue;
     if(resMode!=='auto')sTn.push([x*CW-cOx,y*CH-cOy,a*.16*(isB?1:sunC),isB]);D.globalAlpha=a;pixelRect(D,darkScale,x*CW-cOx,y*CH-cOy,CW,CH);
@@ -2849,6 +2850,31 @@ function drwDark(nw){
   X.restore();
   if(sealBoss)fr(br.x0*CW-cOx,br.y0*CH-cOy,(br.x1-br.x0+1)*CW,(br.y1-br.y0+1)*CH,'#000');
   drawWarmSky(nw,cx0,cx1,night,px,py,rx,ry,carried);
+  shadeOutdoorObjects(cx0,cx1,cy0,cy1);
+}
+// The sky itself stays untouched by the darkness overlay. Render a transparent
+// silhouette of outdoor structures and intersect it with the same light buffer.
+// This preserves the spaces inside ladder/chest glyphs and the seamless wall edges.
+let outdoorObjectMask=null,outdoorObjectCtx=null;
+function visibleOutdoorObjects(x0,x1,y0,y1){
+  const out=[];
+  for(let x=x0;x<=x1;x++)for(let y=y0;y<=min(y1,surfaceSkyTops[x]-1);y++){
+    const o=objg[x]?.[y];if(o&&til[x][y]===' ')out.push(o);
+  }
+  return out;
+}
+function shadeOutdoorObjects(x0,x1,y0,y1){
+  const list=visibleOutdoorObjects(x0,x1,y0,y1);if(!list.length)return;
+  if(!outdoorObjectMask){outdoorObjectMask=document.createElement('canvas');outdoorObjectCtx=outdoorObjectMask.getContext('2d');}
+  const w=M.round(CVW*resScale),h=M.round(GH*resScale);
+  if(outdoorObjectMask.width!==w||outdoorObjectMask.height!==h){outdoorObjectMask.width=w;outdoorObjectMask.height=h;}
+  const scene=X,g=outdoorObjectCtx;
+  g.setTransform(resScale,0,0,resScale,0,0);g.globalCompositeOperation='source-over';g.globalAlpha=1;g.clearRect(0,0,CVW,GH);
+  g.save();g.translate(-cOx,-cOy);g.font=WF;g.textAlign='center';g.textBaseline='middle';
+  X=g;try{for(const o of list)drwObj(o);}finally{X=scene;g.restore();}
+  // Source-in retains the lighting color/alpha only where the object has pixels.
+  g.globalCompositeOperation='source-in';g.globalAlpha=1;g.imageSmoothingEnabled=true;g.drawImage(dark,0,0,CVW,GH);g.globalCompositeOperation='source-over';
+  X.save();surfacePath(X,x0,x1,false,resScale);X.clip();X.globalCompositeOperation='source-over';X.globalAlpha=1;X.drawImage(outdoorObjectMask,0,0,CVW,GH);X.restore();
 }
 let warmSkyMask=null;
 function drawWarmSky(nw,x0,x1,night,px,py,rx,ry,carried){
